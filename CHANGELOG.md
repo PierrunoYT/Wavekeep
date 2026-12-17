@@ -4,6 +4,9 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **YouTube on macOS:** Find `yt-dlp`, `ffmpeg` and Deno installed with Homebrew, MacPorts, pipx or the Deno installer when Wavekeep is opened from Finder or the Dock.
+
 ## [0.5.0] - 2026-12-17
 
 This release adds manual update checks and fixes download reliability across all four sources, queue and history recovery, and file safety.

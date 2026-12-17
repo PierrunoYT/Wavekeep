@@ -21,6 +21,28 @@ static PROCESS_SLOTS: Semaphore = Semaphore::const_new(8);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Apps opened from Finder or the Dock get only `/usr/bin:/bin:/usr/sbin:/sbin`,
+/// so tools from Homebrew, MacPorts, pipx or the Deno installer would not be
+/// found. Append their folders to the inherited PATH.
+#[cfg(target_os = "macos")]
+static MACOS_TOOL_PATH: std::sync::LazyLock<std::ffi::OsString> = std::sync::LazyLock::new(|| {
+    let mut dirs: Vec<std::path::PathBuf> =
+        std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+    let mut extra: Vec<std::path::PathBuf> =
+        ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].iter().map(Into::into).collect();
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = std::path::PathBuf::from(home);
+        extra.push(home.join(".local/bin"));
+        extra.push(home.join(".deno/bin"));
+    }
+    for dir in extra {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+});
+
 pub struct ToolOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
@@ -108,6 +130,10 @@ pub async fn run_tool(
         // A release build has no console, so Windows would open one per child.
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
+        // A changed PATH is also where Unix looks up `program`, and yt-dlp
+        // passes it on when it starts Deno.
+        #[cfg(target_os = "macos")]
+        command.env("PATH", &*MACOS_TOOL_PATH);
         let mut child = command.spawn().map_err(|e| spawn_error(program, e))?;
         let stdout = child.stdout.take().ok_or("Could not read child output")?;
         let stderr = child.stderr.take().ok_or("Could not read child errors")?;
