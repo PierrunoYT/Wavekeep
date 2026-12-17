@@ -55,7 +55,7 @@ A modern desktop Deezer, Spotify, SoundCloud and YouTube downloader. Search for 
 - **Info & FAQ** – A warning about terms of service, account risk and credentials appears at startup (with a "Don't show this again" option), and the **Info & FAQ** button in the sidebar reopens it with a short FAQ and buttons to copy or open the local diagnostic log for bug reports, in all six languages
 - **Keyboard shortcuts** – (Cmd instead of Ctrl on macOS) Ctrl+F, Ctrl+1/2/3, Ctrl+, (Settings), Ctrl+H (minimize to tray; on macOS the system Cmd+H hides the app instead), Esc (clear search / go back), Space, Shift+? and more
 - **System tray** – Minimize to tray with download status and quick controls; closing the window hides it to the tray by default (turn off *Close to tray* in Settings to quit instead)
-- **Manual updates** – Install Windows releases from GitHub or rebuild from source on macOS and Linux
+- **Manual updates** – Install Windows, macOS and Linux releases from GitHub, or rebuild from source
 - **Secure credentials** – ARL replacements are authenticated before storage, normally kept in the OS credential store, and redacted from `settings.json`; when secure storage is unavailable, a clearly indicated fallback keeps the ARL in plain text in `settings.json` (owner-only permissions on macOS and Linux)
 
 These docs describe the current source. Changes under [Unreleased](CHANGELOG.md#unreleased) may not yet be included in the latest installer.
@@ -79,9 +79,27 @@ Download the latest installer from the [Releases page](https://github.com/Pierru
 - `.exe` (NSIS installer) — recommended
 - `.msi` (MSI package)
 
-### macOS & Linux
+### macOS
 
-No pre-built binaries are available yet. Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system, plus [Bun](https://bun.sh/), Node.js with npm (the Tauri build runs `npm run build`), and the stable Rust toolchain, then build from source:
+Requires macOS 10.13 or newer on Intel Macs, or macOS 11 or newer on Apple Silicon. One `.dmg` covers both.
+
+1. Download `Wavekeep_<version>_universal.dmg` from the [Releases page](https://github.com/PierrunoYT/Wavekeep/releases/latest), open it and drag Wavekeep into **Applications**.
+2. Wavekeep is not notarized by Apple, so macOS blocks it the first time you open it. Close the warning, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the Wavekeep message, then confirm with your password. After that, Wavekeep opens normally.
+3. On macOS 14 and older you can instead right-click Wavekeep in **Applications**, choose **Open**, and confirm.
+
+### Linux
+
+Requires a 64-bit Intel/AMD system with glibc 2.34 or newer and WebKitGTK 4.1, such as Ubuntu 22.04, Debian 12, current Fedora, or newer. Download the package for your distribution from the [Releases page](https://github.com/PierrunoYT/Wavekeep/releases/latest):
+
+- **Ubuntu, Debian, Linux Mint:** `sudo apt install ./Wavekeep_<version>_amd64.deb`
+- **Fedora:** `sudo dnf install ./Wavekeep-<version>-1.x86_64.rpm` (openSUSE: `sudo zypper install ./Wavekeep-<version>-1.x86_64.rpm`)
+- **Any other distribution:** `chmod +x Wavekeep_<version>_amd64.AppImage`, then run it. If it does not start, install FUSE 2 (`libfuse2` on Ubuntu) or run it with `--appimage-extract-and-run`.
+
+Saved logins use the Secret Service, so a keyring such as GNOME Keyring or KWallet should be running; most desktops include one.
+
+### Building from source
+
+Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system, plus [Bun](https://bun.sh/), Node.js with npm (the Tauri build runs `npm run build`), and the stable Rust toolchain, then build from source:
 
 ```bash
 git clone https://github.com/PierrunoYT/Wavekeep.git
