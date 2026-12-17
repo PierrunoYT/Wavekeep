@@ -131,7 +131,7 @@ Yes. See [Read this first](#read-this-first). Wavekeep never asks for your Deeze
 
 ### What does Wavekeep collect or send?
 
-**Nothing goes to the developer.** There is no analytics, telemetry, crash reporting, update check or Wavekeep server. Wavekeep only talks to Deezer, Spotify, SoundCloud and YouTube (and their image and audio servers) to log in, search, preview and download; with a Widevine device chosen, SoundCloud DRM tracks also need a licence request to SoundCloud's licence server. Your Spotify login happens in your browser on Spotify's own page. For YouTube, Wavekeep runs the yt-dlp and ffmpeg programs installed on your computer: yt-dlp looks up YouTube (with its own config files ignored and its self-update turned off), and ffmpeg only repackages the downloaded file.
+**Nothing goes to the developer.** There are no analytics, telemetry, crash reports or Wavekeep servers. Wavekeep contacts GitHub for updates only when you request it in Settings. Wavekeep talks to Deezer, Spotify, SoundCloud and YouTube (and their image and audio servers) to log in, search, preview and download; with a Widevine device chosen, SoundCloud DRM tracks also need a licence request to SoundCloud's licence server. Your Spotify login happens in your browser on Spotify's own page. For YouTube, Wavekeep runs the yt-dlp and ffmpeg programs installed on your computer: yt-dlp looks up YouTube (with its own config files ignored and its self-update turned off), and ffmpeg only repackages the downloaded file.
 
 | Stored on your computer | Where | How to remove it |
 |---|---|---|
@@ -218,7 +218,9 @@ Open **Info & FAQ**, press **Copy recent log**, and paste it with a short descri
 
 ### How do I update Wavekeep?
 
-There is no automatic updater, and Wavekeep never checks for updates. Download the latest `.exe` or `.msi` from the [GitHub Releases page](https://github.com/PierrunoYT/Wavekeep/releases/latest), fully exit Wavekeep from the tray, and run the installer. Settings and history should be kept, but back up anything important. The installers are not code-signed, so Windows SmartScreen may warn.
+Choose **Settings → Check for updates**. Wavekeep only checks GitHub when you ask. If **Download update** appears, download the package and wait for signature verification. Save any changes and finish or remove active and queued downloads, then choose **Install and restart**. Wavekeep saves download history before installing.
+
+If your build or platform does not support in-app updates, open [GitHub Releases](https://github.com/PierrunoYT/Wavekeep/releases/latest), download the installer matching your installation, quit Wavekeep from the tray and run the installer. Back up important files first. Updater signatures are separate from Windows code signing, so SmartScreen may still warn.
 
 Prebuilt macOS and Linux packages are not published. If you built from source:
 

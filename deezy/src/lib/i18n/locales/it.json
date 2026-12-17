@@ -2,6 +2,25 @@
     "app": {
         "name": "Wavekeep"
     },
+    "updates": {
+        "title": "Aggiornamenti di Wavekeep · v{version}",
+        "idle": "Cerca una versione stabile più recente su GitHub. Nessuna installazione automatica.",
+        "check": "Cerca aggiornamenti",
+        "checking": "Controllo su GitHub…",
+        "current": "Wavekeep è aggiornato.",
+        "available": "Wavekeep v{version} è disponibile.",
+        "manual": "Wavekeep v{version} è disponibile. Aggiorna manualmente questa installazione da GitHub.",
+        "releases": "Apri GitHub Releases",
+        "download": "Scarica aggiornamento",
+        "downloading": "Download e verifica della v{version}…",
+        "ready": "Versione {version} verificata. Salva le modifiche prima di riavviare.",
+        "install": "Installa e riavvia",
+        "installing": "Installazione della v{version}…",
+        "blocked": "Completa o rimuovi i download attivi e in coda prima di installare.",
+        "failed": "Aggiornamento non riuscito. Riprova o visita GitHub Releases.",
+        "openFailed": "Impossibile aprire il browser. Visita github.com/PierrunoYT/Wavekeep/releases/latest.",
+        "saveFailed": "Impossibile salvare la cronologia dei download. Installazione interrotta."
+    },
     "nav": {
         "search": "Cerca",
         "downloads": "Download",
@@ -537,7 +556,7 @@
             },
             "privacy": {
                 "q": "Cosa raccoglie o invia Wavekeep?",
-                "a": "Allo sviluppatore non arriva nulla: niente analisi, telemetria, segnalazioni di crash o controllo degli aggiornamenti. Wavekeep si collega solo a Deezer, Spotify, SoundCloud e YouTube (e ai loro server di immagini e audio) per accedere, cercare e scaricare; per YouTube avvia sul tuo computer yt-dlp, che si collega a YouTube, e ffmpeg. Sul tuo computer conserva le impostazioni, comprese le ultime 20 ricerche se la cronologia delle ricerche è attiva, la cronologia dei download, i temi personalizzati e il registro diagnostico. Gli accessi sono conservati nell'archivio delle credenziali del sistema; l'ARL di Deezer finisce nel file delle impostazioni solo se l'archivio non è disponibile. Puoi cancellare la cronologia dei download in Download, cancellare o disattivare la cronologia delle ricerche nelle Impostazioni ed eliminare il registro qui, in Info e FAQ."
+                "a": "Niente analisi, telemetria o segnalazioni di crash. Wavekeep contatta GitHub per gli aggiornamenti solo su richiesta. Si collega a Deezer, Spotify, SoundCloud e YouTube (e ai loro server di immagini e audio) per accedere, cercare e scaricare; per YouTube avvia sul tuo computer yt-dlp, che si collega a YouTube, e ffmpeg. Sul tuo computer conserva le impostazioni, comprese le ultime 20 ricerche se la cronologia delle ricerche è attiva, la cronologia dei download, i temi personalizzati e il registro diagnostico. Gli accessi sono conservati nell'archivio delle credenziali del sistema; l'ARL di Deezer finisce nel file delle impostazioni solo se l'archivio non è disponibile. Puoi cancellare la cronologia dei download in Download, cancellare o disattivare la cronologia delle ricerche nelle Impostazioni ed eliminare il registro qui, in Info e FAQ."
             }
         }
     },

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  import { version as appVersion } from '../../../package.json';
+  import { checkForUpdate, downloadUpdate, installUpdate, openUpdatePage, updateBlocked, updateState } from '$lib/updates';
   import {
     loggedIn,
     spotifyConnected,
@@ -32,6 +34,8 @@
   }
   
   let { onLoginSuccess }: Props = $props();
+  const prepareUpdate = getContext<() => Promise<boolean>>('prepareUpdate');
+  const updateReady = $derived($updateState.phase === 'ready' || $updateState.phase === 'saveFailed');
   
   // Start from the saved draft. The effect below mirrors arl into the draft
   // store and runs before onMount, so restoring there would blank it first.
@@ -896,6 +900,25 @@
           {closeToTray ? $_('settings.closeToTray.enabled') : $_('settings.closeToTray.disabled')}
         </span>
       </label>
+    </div>
+
+    <div class="form-group">
+      <div class="label-text">{$_('updates.title', { values: { version: appVersion } })}</div>
+      <p class="form-hint" role="status">
+        {$_(`updates.${updateReady && $updateBlocked ? 'blocked' : $updateState.phase}`, { values: { version: $updateState.version ?? '' } })}
+      </p>
+      {#if $updateState.phase === 'available'}
+        <button class="btn-secondary" onclick={downloadUpdate}>{$_('updates.download')}</button>
+      {:else if updateReady}
+        <button class="btn-primary" disabled={$updateBlocked} onclick={() => installUpdate(prepareUpdate)}>
+          {$_('updates.install')}
+        </button>
+      {:else if !['checking', 'downloading', 'installing'].includes($updateState.phase)}
+        <button class="btn-secondary" onclick={checkForUpdate}>{$_('updates.check')}</button>
+        {#if ['manual', 'failed', 'openFailed'].includes($updateState.phase)}
+          <button class="btn-secondary" onclick={openUpdatePage}>{$_('updates.releases')}</button>
+        {/if}
+      {/if}
     </div>
 
     <div class="form-actions">

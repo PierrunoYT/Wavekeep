@@ -9,12 +9,12 @@ test('closing Settings during initialization does not create orphan subscription
   const observable = { subscribe() { subscriptions++; return () => subscriptions--; } };
   loadModule('../src/lib/components/SettingsView.svelte', {
     '@tauri-apps/api/core': { invoke: () => pending.promise },
-    svelte: { onMount(fn) { cleanup = fn(); } },
+    svelte: { getContext() {}, onMount(fn) { cleanup = fn(); } },
     '$lib/stores': { theme: observable, currentLocale: observable, loggedIn: observable },
-    '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}
+    '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}, '$lib/updates': {}, '../../../package.json': {}
   }, {
     $state: value => value, $derived: value => value, $props: () => ({}), $effect() {},
-    $notificationsEnabled: false, $userInfo: null, $settingsArlDraft: '', $downloadDelaySeconds: 0,
+    $notificationsEnabled: false, $userInfo: null, $settingsArlDraft: '', $downloadDelaySeconds: 0, $updateState: { phase: 'idle' },
     $maxConcurrentDownloads: 3
   });
   cleanup();
@@ -33,12 +33,12 @@ test('changing the Spotify client ID saves a trimmed value and disconnects the o
       calls.push({ command, args });
       if (failLogout && command === 'spotify_logout') throw new Error('Credential store unavailable');
     } },
-    svelte: { onMount() {} },
+    svelte: { getContext() {}, onMount() {} },
     '$lib/stores': { spotifyConnected, spotifyUserName },
-    '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}
+    '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}, '$lib/updates': {}, '../../../package.json': {}
   }, {
     $state: value => value, $derived: value => value, $props: () => ({}), $effect() {},
-    $notificationsEnabled: false, $userInfo: null, $settingsArlDraft: '', $downloadDelaySeconds: 0,
+    $notificationsEnabled: false, $userInfo: null, $settingsArlDraft: '', $downloadDelaySeconds: 0, $updateState: { phase: 'idle' },
     $maxConcurrentDownloads: 3, $spotifyConnected: true, $_: key => key
   }, `
     export { saveSpotifyClientId };
@@ -82,12 +82,12 @@ test('a rejected ARL is cleared from the field and the draft store', async () =>
     '@tauri-apps/api/core': { invoke: async command => {
       if (command === 'login') throw new Error('Invalid ARL');
     } },
-    svelte: { onMount() {} },
+    svelte: { getContext() {}, onMount() {} },
     '$lib/stores': { settingsArlDraft },
-    '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}
+    '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}, '$lib/updates': {}, '../../../package.json': {}
   }, {
     $state: value => value, $derived: value => value, $props: () => ({}), $effect() {},
-    $notificationsEnabled: false, $userInfo: null, $settingsArlDraft: '', $downloadDelaySeconds: 0,
+    $notificationsEnabled: false, $userInfo: null, $settingsArlDraft: '', $downloadDelaySeconds: 0, $updateState: { phase: 'idle' },
     $maxConcurrentDownloads: 3, $loggedIn: false, $spotifyConnected: false, $_: key => key
   }, `
     export { saveSettings };

@@ -92,7 +92,7 @@ bun run tauri build
 
 Install the output from `src-tauri/target/release/bundle/` (`.dmg` on macOS, `.deb` / `.rpm` / `.AppImage` on Linux).
 
-> **Update note:** Wavekeep does not currently include an automatic updater. Pull the latest source, run `bun install --frozen-lockfile`, and run `bun run tauri build` again to update a source-built installation.
+> **Updates:** In **Settings**, choose **Check for updates** to check GitHub for a newer stable version. On supported release builds, choose **Download update**, then **Install and restart** after verification. Finish or clear queued downloads first. Builds without an update signing key link to GitHub Releases instead. To keep a source build, pull the latest source, run `bun install --frozen-lockfile`, then `bun run tauri build`.
 
 ### Amp development orbs
 

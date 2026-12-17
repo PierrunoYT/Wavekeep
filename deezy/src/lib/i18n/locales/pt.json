@@ -2,6 +2,25 @@
     "app": {
         "name": "Wavekeep"
     },
+    "updates": {
+        "title": "Atualizações do Wavekeep · v{version}",
+        "idle": "Procura uma versão estável mais recente no GitHub. Nada é instalado automaticamente.",
+        "check": "Procurar atualizações",
+        "checking": "A consultar o GitHub…",
+        "current": "O Wavekeep está atualizado.",
+        "available": "O Wavekeep v{version} está disponível.",
+        "manual": "O Wavekeep v{version} está disponível. Atualiza esta instalação manualmente a partir do GitHub.",
+        "releases": "Abrir GitHub Releases",
+        "download": "Transferir atualização",
+        "downloading": "A transferir e verificar a v{version}…",
+        "ready": "Versão {version} verificada. Guarda as alterações antes de reiniciar.",
+        "install": "Instalar e reiniciar",
+        "installing": "A instalar a v{version}…",
+        "blocked": "Conclui ou remove as transferências ativas e em fila antes da instalação.",
+        "failed": "A atualização falhou. Tenta novamente ou visita GitHub Releases.",
+        "openFailed": "Não foi possível abrir o navegador. Visita github.com/PierrunoYT/Wavekeep/releases/latest.",
+        "saveFailed": "Não foi possível guardar o histórico de transferências. Instalação interrompida."
+    },
     "nav": {
         "search": "Pesquisar",
         "downloads": "Transferências",
@@ -537,7 +556,7 @@
             },
             "privacy": {
                 "q": "O que é que o Wavekeep recolhe ou envia?",
-                "a": "Nada chega ao programador: não há análises, telemetria, relatórios de erros nem verificação de atualizações. O Wavekeep só se liga ao Deezer, ao Spotify, ao SoundCloud e ao YouTube (e aos respetivos servidores de imagens e áudio) para iniciar sessão, pesquisar e transferir; para o YouTube executa no teu computador o yt-dlp, que se liga ao YouTube, e o ffmpeg. No teu computador guarda as definições, incluindo as tuas últimas 20 pesquisas se o histórico de pesquisa estiver ativo, o histórico de transferências, os temas personalizados e o registo de diagnóstico. Os inícios de sessão ficam no cofre de credenciais do sistema; o ARL do Deezer só vai para o ficheiro de definições se esse cofre não estiver disponível. Podes limpar o histórico de transferências em Transferências, limpar ou desativar o histórico de pesquisa nas Definições e eliminar o registo aqui, em Info e FAQ."
+                "a": "Não há análises, telemetria nem relatórios de erros. O Wavekeep só contacta o GitHub para atualizações quando pedes. Liga-se ao Deezer, ao Spotify, ao SoundCloud e ao YouTube (e aos respetivos servidores de imagens e áudio) para iniciar sessão, pesquisar e transferir; para o YouTube executa no teu computador o yt-dlp, que se liga ao YouTube, e o ffmpeg. No teu computador guarda as definições, incluindo as tuas últimas 20 pesquisas se o histórico de pesquisa estiver ativo, o histórico de transferências, os temas personalizados e o registo de diagnóstico. Os inícios de sessão ficam no cofre de credenciais do sistema; o ARL do Deezer só vai para o ficheiro de definições se esse cofre não estiver disponível. Podes limpar o histórico de transferências em Transferências, limpar ou desativar o histórico de pesquisa nas Definições e eliminar o registo aqui, em Info e FAQ."
             }
         }
     },

@@ -2,6 +2,25 @@
   "app": {
     "name": "Wavekeep"
   },
+  "updates": {
+    "title": "Wavekeep updates · v{version}",
+    "idle": "Check GitHub for a newer stable release. Nothing is installed automatically.",
+    "check": "Check for updates",
+    "checking": "Checking GitHub…",
+    "current": "Wavekeep is up to date.",
+    "available": "Wavekeep v{version} is available.",
+    "manual": "Wavekeep v{version} is available. Update this installation manually from GitHub.",
+    "releases": "Open GitHub Releases",
+    "download": "Download update",
+    "downloading": "Downloading and verifying v{version}…",
+    "ready": "Version {version} is verified. Save your changes before restarting.",
+    "install": "Install and restart",
+    "installing": "Installing v{version}…",
+    "blocked": "Finish or remove queued and active downloads before installing.",
+    "failed": "Update failed. Try again or visit GitHub Releases.",
+    "openFailed": "Could not open the browser. Visit github.com/PierrunoYT/Wavekeep/releases/latest.",
+    "saveFailed": "Could not save download history. Installation stopped."
+  },
   "nav": {
     "search": "Search",
     "downloads": "Downloads",
@@ -537,7 +556,7 @@
       },
       "privacy": {
         "q": "What does Wavekeep collect or send?",
-        "a": "Nothing goes to the developer: there are no analytics, telemetry, crash reports or update checks. Wavekeep only connects to Deezer, Spotify, SoundCloud and YouTube (and their image and audio servers) to log in, search and download; for YouTube it runs yt-dlp, which contacts YouTube, and ffmpeg on your computer. On your computer it keeps your settings, including your last 20 searches unless search history is off, your download history, custom themes and the diagnostic log. Logins are kept in your system's credential store; the Deezer ARL only goes into the settings file if that store is unavailable. You can clear the download history in Downloads, clear or turn off search history in Settings, and delete the log here in Info & FAQ."
+        "a": "There are no analytics, telemetry or crash reports. Wavekeep contacts GitHub for updates only when you ask. It connects to Deezer, Spotify, SoundCloud and YouTube (and their image and audio servers) to log in, search and download; for YouTube it runs yt-dlp, which contacts YouTube, and ffmpeg on your computer. On your computer it keeps your settings, including your last 20 searches unless search history is off, your download history, custom themes and the diagnostic log. Logins are kept in your system's credential store; the Deezer ARL only goes into the settings file if that store is unavailable. You can clear the download history in Downloads, clear or turn off search history in Settings, and delete the log here in Info & FAQ."
       }
     }
   },

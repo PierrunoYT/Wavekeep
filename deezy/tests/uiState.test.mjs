@@ -101,7 +101,7 @@ function themeSetup() {
   const classes = new Set();
   const pending = deferred();
   const { applyTheme } = loadModule('../src/routes/+layout.svelte', {
-    '../app.css': {}, svelte: { onMount() {}, onDestroy() {} },
+    '../app.css': {}, svelte: { onMount() {}, onDestroy() {}, setContext() {} },
     '@tauri-apps/api/core': { invoke: async command => command === 'get_settings' ? { custom_theme: 'custom' } : pending.promise },
     '@tauri-apps/api/event': {}, 'svelte/store': {}, '$lib/stores': { DEFAULT_THEME: 'dark' }, '$lib/i18n': {}, 'svelte-i18n': {},
     '$lib/tray': {}, '$lib/downloadQueue': {}, '$lib/downloadHistory': {}, '$lib/notifications': {},

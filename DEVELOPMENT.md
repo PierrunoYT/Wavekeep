@@ -214,6 +214,14 @@ Spotify code postdates that review), clean Svelte diagnostics, and a production
 frontend build. Live authenticated downloads, native notification prompts,
 installer generation, and macOS/Linux runtime behavior were not exercised in
 that review. Test these separately when changes affect those paths.
+## Signed app updates
+
+A normal source build supports manual version checks and the GitHub release page. To enable in-app installation, the **installed build** must already contain the release public key. Provide the same public key to all future releases; never commit a private key or password.
+
+1. Once, from `deezy/`, use `npm run tauri -- signer generate -w <private-key-path>` with a path outside the checkout. Back up the key and password securely. Set `TAURI_SIGNING_PRIVATE_KEY` to that private path and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in the release environment only.
+2. Create a local Tauri configuration overlay containing `{"bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"PUBLIC_KEY_CONTENTS"}}}`. Replace `PUBLIC_KEY_CONTENTS` with the complete contents of the generated `.pub` file, not a path. Build with `npm run tauri -- build --config <absolute-overlay-path>` in place of the ordinary build in step 6 below.
+3. Attach the signed installer artifacts and a [Tauri v2 static manifest](https://v2.tauri.app/plugin/updater/#static-json-file) named `latest.json` to the **same** stable GitHub release. Use the exact release version, the matching platform keys, each asset's GitHub download URL and the contents of its `.sig` file. Match installer types to avoid switching between MSI and NSIS. Linux in-app updates require AppImage. Do not publish a partial release as latest.
+4. Test **Settings → Check for updates** from the previous signed build. Check the download, signature verification and restart on each supported platform. The first upgrade from an unsigned build is manual.
 
 ## Release checklist
 
@@ -248,5 +256,4 @@ that review. Test these separately when changes affect those paths.
    annotated tag `vX.Y.Z` with the message `Wavekeep vX.Y.Z`, then publish the
    appropriate installers and notes through the repository's release process.
    Push the commit and tag only when the maintainer asks, and never before the
-   smoke test in step 5 has passed. The
-   app has no automatic updater.
+   smoke test in step 5 has passed. Follow **Signed app updates** above for update-enabled releases.

@@ -2,6 +2,25 @@
   "app": {
     "name": "Wavekeep"
   },
+  "updates": {
+    "title": "Mises à jour de Wavekeep · v{version}",
+    "idle": "Recherchez une version stable plus récente sur GitHub. Aucune installation automatique.",
+    "check": "Rechercher des mises à jour",
+    "checking": "Consultation de GitHub…",
+    "current": "Wavekeep est à jour.",
+    "available": "Wavekeep v{version} est disponible.",
+    "manual": "Wavekeep v{version} est disponible. Mettez cette installation à jour manuellement depuis GitHub.",
+    "releases": "Ouvrir GitHub Releases",
+    "download": "Télécharger la mise à jour",
+    "downloading": "Téléchargement et vérification de la v{version}…",
+    "ready": "Version {version} vérifiée. Enregistrez vos modifications avant de redémarrer.",
+    "install": "Installer et redémarrer",
+    "installing": "Installation de la v{version}…",
+    "blocked": "Terminez ou retirez les téléchargements en cours et en attente avant l’installation.",
+    "failed": "Échec de la mise à jour. Réessayez ou consultez GitHub Releases.",
+    "openFailed": "Impossible d’ouvrir le navigateur. Consultez github.com/PierrunoYT/Wavekeep/releases/latest.",
+    "saveFailed": "Impossible d’enregistrer l’historique des téléchargements. Installation interrompue."
+  },
   "nav": {
     "search": "Rechercher",
     "downloads": "Téléchargements",
@@ -537,7 +556,7 @@
       },
       "privacy": {
         "q": "Que collecte ou envoie Wavekeep ?",
-        "a": "Rien n'est envoyé au développeur : pas d'analytique, de télémétrie, de rapports de plantage ni de recherche de mises à jour. Wavekeep se connecte uniquement à Deezer, Spotify, SoundCloud et YouTube (et à leurs serveurs d'images et d'audio) pour la connexion, la recherche et le téléchargement ; pour YouTube, il lance sur votre ordinateur yt-dlp, qui contacte YouTube, et ffmpeg. Sur votre ordinateur, il conserve vos paramètres, dont vos 20 dernières recherches si l'historique de recherche est activé, votre historique de téléchargements, vos thèmes personnalisés et le journal de diagnostic. Les connexions sont conservées dans le coffre d'identifiants de votre système ; l'ARL Deezer ne va dans le fichier de paramètres que si ce coffre n'est pas disponible. Vous pouvez effacer l'historique de téléchargements dans Téléchargements, effacer ou désactiver l'historique de recherche dans les Paramètres, et supprimer le journal ici, dans Infos et FAQ."
+        "a": "Pas d'analytique, de télémétrie ni de rapports de plantage. Wavekeep contacte GitHub pour les mises à jour uniquement sur demande. Il se connecte à Deezer, Spotify, SoundCloud et YouTube (et à leurs serveurs d'images et d'audio) pour la connexion, la recherche et le téléchargement ; pour YouTube, il lance sur votre ordinateur yt-dlp, qui contacte YouTube, et ffmpeg. Sur votre ordinateur, il conserve vos paramètres, dont vos 20 dernières recherches si l'historique de recherche est activé, votre historique de téléchargements, vos thèmes personnalisés et le journal de diagnostic. Les connexions sont conservées dans le coffre d'identifiants de votre système ; l'ARL Deezer ne va dans le fichier de paramètres que si ce coffre n'est pas disponible. Vous pouvez effacer l'historique de téléchargements dans Téléchargements, effacer ou désactiver l'historique de recherche dans les Paramètres, et supprimer le journal ici, dans Infos et FAQ."
       }
     }
   },

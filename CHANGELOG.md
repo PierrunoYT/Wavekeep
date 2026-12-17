@@ -4,6 +4,10 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Wavekeep updates** — Use **Settings → Check for updates** to find stable GitHub releases. Supported builds can download and verify a signed update before you choose **Install and restart**. Other builds link to GitHub Releases. No background checks.
+
 ### Fixed
 
 - **Download safety** — If tagging fails, Wavekeep saves the original audio instead of a partially rewritten file. Numbered filenames stay within the 180-byte limit. A download fails rather than risking an overwrite when the drive cannot safely publish a new file.

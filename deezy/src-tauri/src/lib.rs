@@ -82,6 +82,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(navigation_guard())
+        .manage(commands::AppUpdater::default())
         .manage(AppState {
             client: Arc::new(Mutex::new(None)),
             spotify: Arc::new(Mutex::new(None)),
@@ -100,6 +101,10 @@ pub fn run() {
 
             // Before anything reads settings or credentials.
             migration::run(app.handle());
+
+            if commands::signing_configured(app.handle()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
 
             // Create system tray
             match tray::create_tray(app.handle()) {
@@ -189,6 +194,10 @@ pub fn run() {
             commands::save_download_history,
             commands::load_download_history,
             commands::exit_app,
+            commands::check_for_update,
+            commands::download_update,
+            commands::install_update,
+            commands::open_update_page,
             commands::export_download_history,
             commands::add_search_history,
             commands::get_search_history,

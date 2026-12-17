@@ -2,6 +2,25 @@
   "app": {
     "name": "Wavekeep"
   },
+  "updates": {
+    "title": "Actualizaciones de Wavekeep · v{version}",
+    "idle": "Busca una versión estable más reciente en GitHub. No se instala nada automáticamente.",
+    "check": "Buscar actualizaciones",
+    "checking": "Consultando GitHub…",
+    "current": "Wavekeep está al día.",
+    "available": "Wavekeep v{version} está disponible.",
+    "manual": "Wavekeep v{version} está disponible. Actualiza esta instalación manualmente desde GitHub.",
+    "releases": "Abrir GitHub Releases",
+    "download": "Descargar actualización",
+    "downloading": "Descargando y verificando v{version}…",
+    "ready": "Versión {version} verificada. Guarda los cambios antes de reiniciar.",
+    "install": "Instalar y reiniciar",
+    "installing": "Instalando v{version}…",
+    "blocked": "Finaliza o elimina las descargas activas y en cola antes de instalar.",
+    "failed": "La actualización falló. Inténtalo de nuevo o visita GitHub Releases.",
+    "openFailed": "No se pudo abrir el navegador. Visita github.com/PierrunoYT/Wavekeep/releases/latest.",
+    "saveFailed": "No se pudo guardar el historial de descargas. Instalación detenida."
+  },
   "nav": {
     "search": "Buscar",
     "downloads": "Descargas",
@@ -537,7 +556,7 @@
       },
       "privacy": {
         "q": "¿Qué recopila o envía Wavekeep?",
-        "a": "Nada llega al desarrollador: no hay analíticas, telemetría, informes de errores ni comprobación de actualizaciones. Wavekeep solo se conecta a Deezer, Spotify, SoundCloud y YouTube (y a sus servidores de imágenes y audio) para iniciar sesión, buscar y descargar; para YouTube ejecuta en tu ordenador yt-dlp, que se conecta a YouTube, y ffmpeg. En tu ordenador guarda tu configuración, incluidas tus últimas 20 búsquedas si el historial de búsqueda está activado, tu historial de descargas, tus temas personalizados y el registro de diagnóstico. Los inicios de sesión se guardan en el almacén de credenciales del sistema; el ARL de Deezer solo va al archivo de configuración si ese almacén no está disponible. Puedes borrar el historial de descargas en Descargas, borrar o desactivar el historial de búsqueda en Configuración y eliminar el registro aquí, en Info y FAQ."
+        "a": "No hay analíticas, telemetría ni informes de errores. Wavekeep contacta con GitHub para las actualizaciones solo si lo pides. Se conecta a Deezer, Spotify, SoundCloud y YouTube (y a sus servidores de imágenes y audio) para iniciar sesión, buscar y descargar; para YouTube ejecuta en tu ordenador yt-dlp, que se conecta a YouTube, y ffmpeg. En tu ordenador guarda tu configuración, incluidas tus últimas 20 búsquedas si el historial de búsqueda está activado, tu historial de descargas, tus temas personalizados y el registro de diagnóstico. Los inicios de sesión se guardan en el almacén de credenciales del sistema; el ARL de Deezer solo va al archivo de configuración si ese almacén no está disponible. Puedes borrar el historial de descargas en Descargas, borrar o desactivar el historial de búsqueda en Configuración y eliminar el registro aquí, en Info y FAQ."
       }
     }
   },

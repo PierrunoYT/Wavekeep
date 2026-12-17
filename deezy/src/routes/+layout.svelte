@@ -1,6 +1,6 @@
 <script lang="ts">
   import '../app.css';
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, setContext } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { get } from 'svelte/store';
@@ -256,6 +256,12 @@
 
     await startHistorySave();
   }
+
+  // Windows installers can terminate the process without a normal exit event.
+  setContext('prepareUpdate', async () => {
+    await flushDownloadHistory();
+    return !exitInProgress && !pendingHistory;
+  });
 
   async function handleExitRequested(): Promise<void> {
     if (exitInProgress) return;
