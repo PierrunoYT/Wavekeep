@@ -93,13 +93,20 @@ fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
     }
     // A rename can fail across volumes or on a locked file: copy instead, and
     // only remove the original once the copy is complete.
+    // The copy goes to a temporary name and is renamed into place, so an
+    // interruption never leaves a partial `to` that would count as migrated.
+    let mut tmp_name = to.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".migrating");
+    let tmp = to.with_file_name(tmp_name);
+    let _ = if tmp.is_dir() { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
     let copied = if from.is_dir() {
-        copy_dir(from, to)
+        copy_dir(from, &tmp)
     } else {
-        fs::copy(from, to).map(|_| ())
-    };
+        fs::copy(from, &tmp).map(|_| ())
+    }
+    .and_then(|_| fs::rename(&tmp, to));
     if let Err(e) = copied {
-        let _ = if to.is_dir() { fs::remove_dir_all(to) } else { fs::remove_file(to) };
+        let _ = if tmp.is_dir() { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
         return Err(e);
     }
     let _ = if from.is_dir() { fs::remove_dir_all(from) } else { fs::remove_file(from) };

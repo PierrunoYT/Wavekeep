@@ -11,6 +11,7 @@ export interface KeyboardShortcut {
   cmd?: boolean;
   shift?: boolean;
   alt?: boolean;
+  /** An i18n key; the shortcuts dialog translates it. */
   description: string;
   action: () => void;
   category: ShortcutCategory;

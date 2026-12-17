@@ -245,6 +245,7 @@
       "customFolderTemplateRequired": "Custom folder template is required.",
       "historyCleared": "Search history cleared successfully!",
       "clearHistoryFailed": "Failed to clear search history: {error}",
+      "saveFailed": "Could not save the setting: {error}",
       "saved": "Settings saved."
     },
     "skipExisting": {
@@ -352,7 +353,76 @@
   "time": {
     "duration": "{minutes}:{seconds}"
   },
+  "shortcuts": {
+    "title": "Keyboard Shortcuts",
+    "close": "Close dialog",
+    "keysLabel": "Keyboard shortcut: {keys}",
+    "categories": { "navigation": "Navigation", "search": "Search & Actions", "general": "General" },
+    "items": {
+      "viewSearch": "Switch to Search view",
+      "viewDownloads": "Switch to Downloads view",
+      "viewSettings": "Switch to Settings view",
+      "openSettings": "Open Settings",
+      "help": "Show keyboard shortcuts",
+      "playPause": "Play/Pause audio preview",
+      "minimizeToTray": "Minimize to system tray",
+      "focusSearch": "Focus search input",
+      "clearSearch": "Clear search / Go back"
+    }
+  },
+  "warnings": {
+    "tagsNotWritten": "Warning: Tags not written - {error}"
+  },
+  "themeManager": {
+    "title": "Custom Themes",
+    "import": "Import Theme",
+    "exportCurrent": "Export Current",
+    "addExamples": "Add Examples",
+    "empty": "No custom themes yet",
+    "emptyHint": "Import a theme file or create example themes to get started",
+    "customTheme": "Custom theme",
+    "by": "by {author}",
+    "palette": "Theme color palette",
+    "active": "Active",
+    "apply": "Apply",
+    "activeAria": "Currently active theme",
+    "applyAria": "Apply theme {name}",
+    "deleteAria": "Delete theme {name}",
+    "deleteTitle": "Delete theme",
+    "reset": "Reset to Default Theme",
+    "closeExport": "Close export theme dialog",
+    "exportTitle": "Export Current Theme",
+    "nameLabel": "Theme Name *",
+    "namePlaceholder": "My Awesome Theme",
+    "author": "Author",
+    "authorPlaceholder": "Your name",
+    "description": "Description",
+    "descriptionPlaceholder": "A brief description of your theme",
+    "asLight": "Export as light theme",
+    "asLightHint": "Check this if you want to export the default light theme colors instead of dark theme colors.",
+    "cancel": "Cancel",
+    "exporting": "Exporting...",
+    "export": "Export Theme",
+    "status": {
+      "applied": "Theme \"{name}\" applied successfully",
+      "applyFailed": "Failed to apply theme: {error}",
+      "resetDone": "Reset to default dark theme",
+      "resetFailed": "Failed to reset theme: {error}",
+      "deleteConfirm": "Are you sure you want to delete the theme \"{name}\"?",
+      "deleted": "Theme \"{name}\" deleted",
+      "deleteFailed": "Failed to delete theme: {error}",
+      "imported": "Theme \"{name}\" imported successfully",
+      "importFailed": "Failed to import theme: {error}",
+      "nameRequired": "Please enter a theme name",
+      "exported": "Theme \"{name}\" exported successfully",
+      "exportFailed": "Failed to export theme: {error}",
+      "examplesAdded": "Example themes added successfully",
+      "examplesFailed": "Failed to create example themes: {error}"
+    }
+  },
   "notifications": {
+    "batchComplete": "Downloads Complete",
+    "batchCompleteBody": "{count, plural, one {# track has} other {# tracks have}} finished downloading",
     "downloadComplete": "Download Complete",
     "downloadCompleteBody": "{title} has been downloaded successfully.",
     "downloadFailed": "Download Failed",
@@ -472,6 +542,8 @@
     }
   },
   "tray": {
+    "tooltipActive": "{count, plural, one {# download} other {# downloads}} in progress",
+    "tooltipPaused": "{count, plural, one {# download} other {# downloads}} paused",
     "showHide": "Show/Hide",
     "idle": "No active downloads",
     "active": "Downloads in progress…",

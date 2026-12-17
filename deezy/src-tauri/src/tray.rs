@@ -125,7 +125,7 @@ pub fn create_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     let _ = app.emit("tray-pause-resume", ());
                 }
                 "quit" => {
-                    let _ = app.emit("app-exit-requested", ());
+                    crate::request_exit(app);
                 }
                 _ => {}
             }

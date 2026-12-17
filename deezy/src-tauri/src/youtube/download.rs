@@ -1,19 +1,19 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::StreamExt;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_RANGE, RANGE};
+use reqwest::StatusCode;
 use serde_json::Value;
 use tauri::Emitter;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use url::Url;
 
 use super::api;
 use super::process;
 use super::bare_track_id;
-use crate::audio::{emit_progress, fetch_cover, looks_like};
+use crate::audio::{emit_progress, fetch_cover, looks_like, until_cancelled};
 use crate::deezer::bandwidth::BandwidthLimiter;
 use crate::deezer::models::DownloadResult;
 use crate::paths::{
@@ -26,7 +26,6 @@ use crate::tags::{self, TrackTags};
 const REQUESTED_QUALITY: &str = "YOUTUBE";
 const AUDIO_EXTENSIONS: [&str; 3] = [".ogg", ".m4a", ".mp3"];
 const MAX_AUDIO_BYTES: u64 = 1024 * 1024 * 1024;
-const PART_TIMEOUT: Duration = Duration::from_secs(600);
 /// YouTube throttles one request for a whole file to roughly playback speed,
 /// but serves `&range=` slices of up to 10 MiB at full speed (the chunk size
 /// yt-dlp itself uses).
@@ -138,8 +137,58 @@ async fn read_head(path: &Path) -> Result<Vec<u8>, String> {
     Ok(head)
 }
 
-/// Downloads the audio in `CHUNK_BYTES` slices. A failed slice is resumed
-/// from the last byte written, once per slice. Returns `None` on cancellation.
+/// Only append bytes when the server confirms the requested offset. A 200
+/// without Content-Range is safe at offset zero, never as a continuation.
+#[derive(Debug, PartialEq)]
+struct AudioPart {
+    offset: u64,
+    /// Exclusive end of this response, if known.
+    end: Option<u64>,
+    total: Option<u64>,
+}
+
+fn audio_part(
+    status: StatusCode,
+    headers: &HeaderMap,
+    start: u64,
+    end: u64,
+    total: Option<u64>,
+) -> Result<AudioPart, String> {
+    if status == StatusCode::OK && !headers.contains_key(CONTENT_RANGE) {
+        // The first request for a known-size file uses YouTube's query
+        // parameter and can return either a slice or the entire file.
+        return Ok(AudioPart { offset: 0, end: if start == 0 { None } else { total }, total });
+    }
+    let invalid = "YouTube returned an invalid audio range";
+    if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+        return Err(invalid.to_string());
+    }
+    let (range, size) = headers
+        .get(CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("bytes "))
+        .and_then(|value| value.split_once('/'))
+        .ok_or(invalid)?;
+    let (first, last) = range.split_once('-').ok_or(invalid)?;
+    let first = first.parse::<u64>().map_err(|_| invalid)?;
+    let last = last.parse::<u64>().map_err(|_| invalid)?;
+    let size = if size == "*" { total.ok_or(invalid)? } else { size.parse::<u64>().map_err(|_| invalid)? };
+    if first != start || last < first || last >= end || last >= size || total.is_some_and(|n| n != size) {
+        return Err(invalid.to_string());
+    }
+    if size > MAX_AUDIO_BYTES {
+        return Err("YouTube audio is too large".to_string());
+    }
+    Ok(AudioPart { offset: first, end: Some(last + 1), total: Some(size) })
+}
+
+enum PartError {
+    Network(String),
+    Fatal(String),
+}
+
+/// Resume a network failure once per slice. A write failure can leave an
+/// unknown number of bytes on disk, so must never enter the retry path.
 #[allow(clippy::too_many_arguments)]
 async fn fetch_audio(
     http: &reqwest::Client,
@@ -150,52 +199,70 @@ async fn fetch_audio(
     cancel_flag: &AtomicBool,
     progress: &(dyn Fn(f64) + Sync),
 ) -> Result<Option<u64>, String> {
+    use PartError::{Fatal, Network};
+
     let mut file = tokio::fs::File::create(destination).await.map_err(|e| e.to_string())?;
     let mut downloaded = 0u64;
+    let mut total = selection.size;
     let mut last_percent = 4u64;
     let mut retried = false;
     loop {
         let start = downloaded;
-        let end = match selection.size {
-            Some(total) => start.saturating_add(CHUNK_BYTES).min(total) - 1,
-            None => start + CHUNK_BYTES - 1,
-        };
-        let requested = end - start + 1;
+        let end = (start + CHUNK_BYTES).min(total.unwrap_or(MAX_AUDIO_BYTES));
         let mut url = selection.url.clone();
-        url.query_pairs_mut().append_pair("range", &format!("{}-{}", start, end));
-        let outcome: Result<(), String> = async {
-            let response = http
-                .get(url)
-                .headers(selection.headers.clone())
-                .timeout(PART_TIMEOUT)
-                .send()
-                .await
-                .map_err(|e| format!("YouTube audio request failed: {}", e.without_url()))?;
+        // A query slice can return 200 without Content-Range. Use HTTP Range
+        // for continuations and unknown lengths so a 200 means a full body.
+        let request = if start == 0 && total.is_some() {
+            url.query_pairs_mut().append_pair("range", &format!("0-{}", end - 1));
+            http.get(url)
+        } else {
+            http.get(url).header(RANGE, format!("bytes={}-{}", start, end - 1))
+        };
+        let outcome: Result<(), PartError> = async {
+            // The client's connect/read timeouts bound stalls. A whole-request
+            // deadline would also charge time spent waiting for bandwidth.
+            let send = request.headers(selection.headers.clone()).send();
+            let Some(response) = until_cancelled(send, cancel_flag).await else {
+                return Ok(());
+            };
+            let response = response.map_err(|e| Network(format!("YouTube audio request failed: {}", e.without_url())))?;
             if !response.status().is_success() {
-                return Err(format!("YouTube audio request failed ({})", response.status()));
+                return Err(Network(format!("YouTube audio request failed ({})", response.status())));
+            }
+            let part = audio_part(response.status(), response.headers(), start, end, total).map_err(Fatal)?;
+            total = part.total;
+            if part.offset != downloaded {
+                file.flush().await.map_err(|e| Fatal(e.to_string()))?;
+                file.set_len(0).await.map_err(|e| Fatal(e.to_string()))?;
+                file.rewind().await.map_err(|e| Fatal(e.to_string()))?;
+                downloaded = 0;
             }
             let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                if cancel_flag.load(Ordering::Relaxed) {
-                    return Ok(());
+            while let Some(chunk) = until_cancelled(stream.next(), cancel_flag).await.flatten() {
+                let chunk = chunk.map_err(|e| Network(format!("YouTube audio read failed: {}", e.without_url())))?;
+                let next = downloaded.saturating_add(chunk.len() as u64);
+                if next > MAX_AUDIO_BYTES {
+                    return Err(Fatal("YouTube audio is too large".to_string()));
                 }
-                let chunk = chunk.map_err(|e| format!("YouTube audio read failed: {}", e.without_url()))?;
-                if downloaded.saturating_add(chunk.len() as u64) > MAX_AUDIO_BYTES {
-                    return Err("YouTube audio is too large".to_string());
+                if part.end.or(total).is_some_and(|limit| next > limit) {
+                    return Err(Fatal("YouTube returned more audio than requested".to_string()));
                 }
                 bandwidth.acquire(chunk.len(), speed_limit_kbps, cancel_flag).await;
                 if cancel_flag.load(Ordering::Relaxed) {
                     return Ok(());
                 }
-                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-                downloaded += chunk.len() as u64;
-                if let Some(total) = selection.size {
+                file.write_all(&chunk).await.map_err(|e| Fatal(e.to_string()))?;
+                downloaded = next;
+                if let Some(total) = total {
                     let percent = (5 + ((downloaded as f64 / total as f64) * 70.0) as u64).min(75);
                     if percent > last_percent {
                         last_percent = percent;
                         progress(last_percent as f64);
                     }
                 }
+            }
+            if downloaded == part.offset || part.end.is_some_and(|expected| downloaded != expected) {
+                return Err(Network("YouTube audio download was incomplete".to_string()));
             }
             Ok(())
         }
@@ -204,33 +271,16 @@ async fn fetch_audio(
             return Ok(None);
         }
         match outcome {
-            Ok(()) => {
-                retried = false;
-                let received = downloaded - start;
-                let finished = match selection.size {
-                    Some(total) => downloaded >= total,
-                    None => received < requested,
-                };
-                // `received > requested`: the server ignored the range and
-                // sent the whole file.
-                if finished || received == 0 || received > requested {
-                    break;
-                }
-            }
-            Err(e) if !retried => {
+            Ok(()) if total.is_none_or(|size| downloaded == size) => break,
+            Ok(()) => retried = false,
+            Err(Network(e)) if !retried && downloaded < total.unwrap_or(MAX_AUDIO_BYTES) => {
                 retried = true;
                 crate::logging::debug("youtube", format!("Resuming audio at byte {}: {}", downloaded, e));
             }
-            Err(e) => return Err(e),
+            Err(Network(e) | Fatal(e)) => return Err(e),
         }
     }
     file.flush().await.map_err(|e| e.to_string())?;
-    if downloaded == 0 {
-        return Err("YouTube returned an empty audio stream".to_string());
-    }
-    if selection.size.is_some_and(|total| total != downloaded) {
-        return Err("YouTube audio download was incomplete".to_string());
-    }
     Ok(Some(downloaded))
 }
 
@@ -272,11 +322,11 @@ pub async fn download_track(
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<DownloadResult, String> {
     crate::logging::info("youtube", format!("download start: {}", track_key));
-    emit_progress(app, track_key, "YouTube", 0.0, "resolving");
     let Some(metadata) = api::download_metadata(bare_track_id(track_key), &cancel_flag).await? else {
         return Ok(result(String::new(), REQUESTED_QUALITY, "canceled"));
     };
     let track = api::track_from_value(&metadata, &Value::Null).ok_or("YouTube did not return track metadata")?;
+    emit_progress(app, track_key, &track.title, 0.0, "resolving");
     let selection = select_download(&metadata)?;
     crate::logging::debug(
         "youtube",
@@ -352,7 +402,12 @@ pub async fn download_track(
     drop(work);
 
     emit_progress(app, track_key, &track.title, 92.0, "tagging");
-    let cover = fetch_cover(&http, &track.cover_large).await;
+    let Some(cover) = until_cancelled(fetch_cover(&http, &track.cover_large), &cancel_flag).await else {
+        return Ok(result(String::new(), &selection.label, "canceled"));
+    };
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Ok(result(String::new(), &selection.label, "canceled"));
+    }
     let tag_path = temp_path.clone();
     let tag_ext = selection.output_ext.to_string();
     let tag_track = TrackTags {
@@ -431,6 +486,29 @@ mod tests {
         assert!(select_download(&format("m3u8_native", "https://manifest.googlevideo.com/list.m3u8")).is_err());
         assert!(select_download(&format("https", "https://evil.example/audio.webm")).is_err());
         assert!(select_download(&format("https", "http://rr1.googlevideo.com/audio.webm")).is_err());
+    }
+
+    #[test]
+    fn ignored_resume_restarts_instead_of_appending_even_without_filesize() {
+        let headers = HeaderMap::new();
+        for total in [None, Some(12)] {
+            let part = audio_part(StatusCode::OK, &headers, 4, 12, total).unwrap();
+            assert_eq!(part, AudioPart { offset: 0, end: total, total });
+        }
+        assert!(audio_part(StatusCode::PARTIAL_CONTENT, &headers, 4, 12, None).is_err());
+    }
+
+    #[test]
+    fn resumed_ranges_must_match_and_establish_the_total_size() {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_RANGE, HeaderValue::from_static("bytes 4-9/10"));
+        let part = audio_part(StatusCode::PARTIAL_CONTENT, &headers, 4, 12, None).unwrap();
+        assert_eq!(part, AudioPart { offset: 4, end: Some(10), total: Some(10) });
+        assert!(audio_part(StatusCode::PARTIAL_CONTENT, &headers, 4, 12, Some(12)).is_err());
+        for invalid in ["bytes 0-9/10", "bytes 4-12/20", "bytes 4-3/10", "bytes 4-9/9", "bytes 4-9/*"] {
+            headers.insert(CONTENT_RANGE, HeaderValue::from_static(invalid));
+            assert!(audio_part(StatusCode::PARTIAL_CONTENT, &headers, 4, 12, None).is_err());
+        }
     }
 
     #[test]

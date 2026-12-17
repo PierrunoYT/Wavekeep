@@ -12,8 +12,7 @@ use std::sync::LazyLock;
 use crate::settings::FolderStructure;
 
 pub const IN_PROGRESS_SUFFIX: &str = ".wavekeep.part";
-/// Longest file or folder name we create, in bytes. Filesystems allow 255;
-/// the margin leaves room for a collision suffix such as " (12)".
+/// Longest file or folder name in bytes, including any collision suffix.
 const MAX_COMPONENT_BYTES: usize = 180;
 /// How much of the final file name the temporary name keeps, in bytes.
 const TEMP_NAME_PREFIX_BYTES: usize = 64;
@@ -201,11 +200,11 @@ pub async fn find_existing_download(
             meta,
             ext,
         )?;
-        if tokio::fs::metadata(&candidate)
-            .await
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
-        {
-            return Ok(Some(candidate));
+        match tokio::fs::metadata(&candidate).await {
+            Ok(meta) if meta.is_file() && meta.len() > 0 => return Ok(Some(candidate)),
+            Ok(_) => continue,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("Cannot check existing download: {e}")),
         }
     }
     Ok(None)
@@ -344,7 +343,9 @@ pub fn finalize_download_file(
         let candidate = if counter == 0 {
             preferred_path.to_path_buf()
         } else {
-            download_dir.join(format!("{} ({}){}", base_stem, counter, ext))
+            let suffix = format!(" ({counter}){ext}");
+            let stem = truncate_component(base_stem, MAX_COMPONENT_BYTES.saturating_sub(suffix.len()));
+            download_dir.join(format!("{stem}{suffix}"))
         };
 
         match std::fs::hard_link(temp_path, &candidate) {
@@ -399,35 +400,10 @@ fn rename_noclobber(source_path: &Path, destination_path: &Path) -> io::Result<(
 }
 
 /// Rename `source_path` to `destination_path`, failing with `AlreadyExists`
-/// instead of replacing an existing file. Only used where hard links are
-/// unsupported. Linux tries an atomic RENAME_NOREPLACE first; elsewhere, or
-/// when the filesystem refuses it, the existence check and rename are separate
-/// steps, serialised so two downloads in this process cannot both pass the
-/// check for the same name.
-#[cfg(not(windows))]
+/// instead of replacing an existing file. Never emulate this with a separate
+/// existence check: a concurrent creator could lose its file.
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 fn rename_noclobber(source_path: &Path, destination_path: &Path) -> io::Result<()> {
-    static RENAME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    if let Some(result) = rename_noreplace(source_path, destination_path) {
-        return result;
-    }
-
-    let _guard = RENAME_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if std::fs::symlink_metadata(destination_path).is_ok() {
-        return Err(io::Error::new(
-            ErrorKind::AlreadyExists,
-            "destination exists",
-        ));
-    }
-    std::fs::rename(source_path, destination_path)
-}
-
-/// Atomic no-replace rename. `None` when the kernel or filesystem does not
-/// support it, so the caller falls back.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn rename_noreplace(source_path: &Path, destination_path: &Path) -> Option<io::Result<()>> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -435,12 +411,14 @@ fn rename_noreplace(source_path: &Path, destination_path: &Path) -> Option<io::R
         CString::new(source_path.as_os_str().as_bytes()),
         CString::new(destination_path.as_os_str().as_bytes()),
     ) else {
-        return Some(Err(io::Error::new(
-            ErrorKind::InvalidInput,
-            "path contains a NUL byte",
-        )));
+        return Err(io::Error::new(ErrorKind::InvalidInput, "path contains a NUL byte"));
     };
     // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+    #[cfg(target_os = "macos")]
+    let result = unsafe {
+        libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL)
+    };
+    #[cfg(target_os = "linux")]
     let result = unsafe {
         libc::renameat2(
             libc::AT_FDCWD,
@@ -451,18 +429,15 @@ fn rename_noreplace(source_path: &Path, destination_path: &Path) -> Option<io::R
         )
     };
     if result == 0 {
-        return Some(Ok(()));
-    }
-    let error = io::Error::last_os_error();
-    match error.raw_os_error() {
-        Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) => None,
-        _ => Some(Err(error)),
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 
-#[cfg(all(not(windows), not(all(target_os = "linux", target_env = "gnu"))))]
-fn rename_noreplace(_source_path: &Path, _destination_path: &Path) -> Option<io::Result<()>> {
-    None
+#[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+fn rename_noclobber(_source_path: &Path, _destination_path: &Path) -> io::Result<()> {
+    Err(io::Error::new(ErrorKind::Unsupported, "No exclusive rename available"))
 }
 
 pub fn cleanup_temp_file(path: &Path) {
@@ -700,6 +675,31 @@ mod tests {
     }
 
     #[test]
+    fn collision_suffix_fits_even_with_multibyte_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        let stem = "論".repeat(58);
+        let preferred = dir.path().join(format!("{stem}.flac"));
+        let temp = dir.path().join("audio.part");
+        std::fs::write(&preferred, b"existing").unwrap();
+        std::fs::write(&temp, b"new").unwrap();
+        let result = finalize_download_file(
+            &temp, &preferred, dir.path(), &stem, ".flac", &AtomicBool::new(false),
+        ).unwrap();
+        let name = result.file_name().unwrap().to_str().unwrap();
+        assert!(name.len() <= MAX_COMPONENT_BYTES);
+        assert!(name.ends_with(" (1).flac"));
+        assert_eq!(std::fs::read(preferred).unwrap(), b"existing");
+    }
+
+    #[tokio::test]
+    async fn existing_download_check_reports_invalid_paths() {
+        let result = find_existing_download(
+            "invalid\0path", &FolderStructure::Flat, "", &meta("A", "B", "C"), &[".mp3"],
+        ).await;
+        assert!(result.unwrap_err().contains("Cannot check existing download"));
+    }
+
+    #[test]
     fn rename_fallback_never_overwrites_an_existing_file() {
         let dir = test_dir("rename-no-clobber");
         let source_path = dir.join("source.part");
@@ -711,12 +711,13 @@ mod tests {
         let error = rename_noclobber(&source_path, &destination_path)
             .expect_err("rename should reject an existing destination");
 
-        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert!(matches!(error.kind(), ErrorKind::AlreadyExists | ErrorKind::Unsupported));
         assert_eq!(std::fs::read(&destination_path).unwrap(), b"existing audio");
         assert_eq!(std::fs::read(&source_path).unwrap(), b"new audio");
         std::fs::remove_dir_all(dir).expect("test directory should be removed");
     }
 
+    #[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
     #[test]
     fn rename_fallback_moves_to_a_free_name() {
         let dir = test_dir("rename-free");

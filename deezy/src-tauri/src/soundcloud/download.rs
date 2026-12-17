@@ -4,10 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
-use futures::StreamExt;
 use serde_json::Value;
 use tauri::Emitter;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use url::Url;
 
 use super::api;
@@ -34,10 +33,6 @@ const MAX_AUDIO_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_PART_BYTES: u64 = 64 * 1024 * 1024;
 /// A Widevine licence is a few kilobytes; anything far larger is not one.
 const MAX_LICENSE_BYTES: usize = 1024 * 1024;
-/// Per segment (or per progressive file) request, so one stalled response
-/// cannot hold a download forever. The client's 30 s read timeout still
-/// applies between chunks.
-const PART_TIMEOUT: Duration = Duration::from_secs(600);
 const API_PREFIX: &str = "https://api-v2.soundcloud.com/";
 /// SoundCloud's Widevine licence server, reached with the `licenseAuthToken`
 /// that comes back with the encrypted transcoding URL.
@@ -79,7 +74,10 @@ pub async fn download_track(
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<DownloadResult, String> {
     crate::logging::info("soundcloud", format!("download start: {}", track_key));
-    let (track, raw) = api::track(bare_track_id(track_key)).await.map_err(|e| {
+    let Some(metadata) = until_cancelled(api::track(bare_track_id(track_key)), &cancel_flag).await else {
+        return Ok(result(String::new(), REQUESTED_QUALITY, "canceled"));
+    };
+    let (track, raw) = metadata.map_err(|e| {
         crate::logging::warn("soundcloud", format!("track metadata failed: {}", e));
         e
     })?;
@@ -129,13 +127,18 @@ pub async fn download_track(
     }
 
     let authorization = raw["track_authorization"].as_str().unwrap_or_default();
-    let (stream_url, license_token) = stream_url(&choice.url, authorization).await?;
+    let Some(stream) = until_cancelled(stream_url(&choice.url, authorization), &cancel_flag).await else {
+        return Ok(result(String::new(), &choice.label, "canceled"));
+    };
+    let (stream_url, license_token) = stream?;
     let http = api::http()?;
     let (parts, pssh) = if choice.progressive {
         (vec![stream_url], None)
     } else {
-        let playlist = fetch_text(&http, &stream_url).await?;
-        let hls = parse_hls(&stream_url, &playlist)?;
+        let Some(playlist) = until_cancelled(fetch_text(&http, &stream_url), &cancel_flag).await else {
+            return Ok(result(String::new(), &choice.label, "canceled"));
+        };
+        let hls = parse_hls(&stream_url, &playlist?)?;
         (hls.parts, hls.pssh)
     };
     if !choice.drm && pssh.is_some() {
@@ -258,7 +261,11 @@ pub async fn download_track(
         }
     } else {
         for (index, part) in parts.iter().enumerate() {
-            let mut progress = |part_done: u64, part_len: Option<u64>| {
+            let remaining = MAX_AUDIO_BYTES - written;
+            let progress = |chunk: &[u8], part_done: u64, part_len: Option<u64>| {
+                let missing = 8usize.saturating_sub(head.len());
+                head.extend_from_slice(&chunk[..missing.min(chunk.len())]);
+                written += chunk.len() as u64;
                 // Segments advance progress one by one; a single progressive file
                 // advances it by bytes.
                 let fraction = match part_len {
@@ -271,12 +278,11 @@ pub async fn download_track(
                 &http,
                 part,
                 &mut file,
-                &mut head,
-                &mut written,
+                remaining,
                 bandwidth,
                 speed_limit_kbps,
                 &cancel_flag,
-                &mut progress,
+                progress,
             )
             .await;
             match fetched {
@@ -312,7 +318,14 @@ pub async fn download_track(
     crate::logging::info("soundcloud", format!("stream complete: {} bytes, tagging", written));
     emit_progress(app, track_key, &track.title, 92.0, "tagging");
 
-    let cover = fetch_cover(&http, &track.cover_large).await;
+    let Some(cover) = until_cancelled(fetch_cover(&http, &track.cover_large), &cancel_flag).await else {
+        cleanup_temp_file_async(&temp_path).await;
+        return Ok(result(String::new(), &choice.label, "canceled"));
+    };
+    if cancel_flag.load(Ordering::Relaxed) {
+        cleanup_temp_file_async(&temp_path).await;
+        return Ok(result(String::new(), &choice.label, "canceled"));
+    }
     let tag_path = temp_path.clone();
     let tag_ext = choice.ext.to_string();
     let tag_track = TrackTags {
@@ -426,9 +439,10 @@ fn select_transcoding(track: &Value, drm: bool) -> Result<Choice, String> {
                 _ => continue,
             }
         };
-        let (ext, codec) = if mime.starts_with("audio/mpeg") {
+        let mime = mime.split_once(';').map_or(mime, |(kind, _)| kind).trim();
+        let (ext, codec) = if mime.eq_ignore_ascii_case("audio/mpeg") {
             (".mp3", "MP3")
-        } else if mime.starts_with("audio/mp4") {
+        } else if mime.eq_ignore_ascii_case("audio/mp4") {
             (".m4a", "AAC")
         } else {
             continue;
@@ -509,8 +523,9 @@ async fn fetch_text(http: &reqwest::Client, url: &Url) -> Result<String, String>
 
 /// The init section (`#EXT-X-MAP`) followed by every media segment of an HLS
 /// media playlist, plus the Widevine PSSH when the playlist is encrypted.
-/// Master playlists and non-https URLs are refused.
+/// Refuse master playlists, byte ranges and non-https URLs before fetching parts.
 fn parse_hls(base: &Url, playlist: &str) -> Result<Hls, String> {
+    const RANGE_ERROR: &str = "SoundCloud HLS byte ranges are not supported";
     if !playlist.trim_start().starts_with("#EXTM3U") {
         return Err("SoundCloud sent an invalid HLS playlist".to_string());
     }
@@ -521,6 +536,7 @@ fn parse_hls(base: &Url, playlist: &str) -> Result<Hls, String> {
             .ok_or_else(|| "SoundCloud sent an invalid HLS segment URL".to_string())
     };
     let mut parts = Vec::new();
+    let mut has_init = false;
     let mut pssh = None;
     let mut encrypted = false;
     for line in playlist.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -538,16 +554,27 @@ fn parse_hls(base: &Url, playlist: &str) -> Result<Hls, String> {
             }
         } else if line.starts_with("#EXT-X-STREAM-INF") {
             return Err("SoundCloud sent a master playlist instead of a media playlist".to_string());
+        } else if line.starts_with("#EXT-X-BYTERANGE") {
+            return Err(RANGE_ERROR.to_string());
         } else if let Some(attributes) = line.strip_prefix("#EXT-X-MAP:") {
+            // Attribute names occur outside quoted strings; a signed URI may
+            // itself contain commas or a query parameter called BYTERANGE.
+            if attributes.split('"').step_by(2).flat_map(|s| s.split(',')).any(|attr| {
+                attr.split_once('=').is_some_and(|(name, _)| name.trim() == "BYTERANGE")
+            }) {
+                return Err(RANGE_ERROR.to_string());
+            }
             if !parts.is_empty() {
                 return Err("SoundCloud sent an HLS playlist with several init sections".to_string());
             }
             let uri = attributes
-                .split("URI=\"")
-                .nth(1)
-                .and_then(|rest| rest.split('"').next())
+                .split_once("URI=\"")
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .map(|(uri, _)| uri)
+                .filter(|uri| !uri.is_empty())
                 .ok_or("SoundCloud sent an invalid HLS init section")?;
             parts.push(resolve(uri)?);
+            has_init = true;
         } else if !line.starts_with('#') {
             parts.push(resolve(line)?);
         }
@@ -559,8 +586,8 @@ fn parse_hls(base: &Url, playlist: &str) -> Result<Hls, String> {
         // A key Wavekeep cannot use: FairPlay, or a Widevine key without data.
         return Err(DRM_MESSAGE.to_string());
     }
-    if encrypted && parts.len() < 2 {
-        return Err("SoundCloud sent an encrypted playlist without media segments".to_string());
+    if (has_init || encrypted) && parts.len() < 2 {
+        return Err("SoundCloud sent an HLS playlist without media segments".to_string());
     }
     Ok(Hls { parts, pssh })
 }
@@ -651,108 +678,83 @@ async fn fetch_bytes(
     speed_limit_kbps: u32,
     cancel_flag: &AtomicBool,
 ) -> Result<Option<Vec<u8>>, String> {
-    for attempt in 0..2 {
-        let mut body = Vec::new();
-        let mut started = false;
-        let fetched: Result<(), String> = async {
-            let response = http
-                .get(url.clone())
-                .timeout(PART_TIMEOUT)
-                .send()
-                .await
-                .map_err(|e| format!("SoundCloud audio request failed: {}", e.without_url()))?;
-            if !response.status().is_success() {
-                return Err(format!("SoundCloud audio request failed ({})", response.status()));
-            }
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                if cancel_flag.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
-                let chunk = chunk.map_err(|e| format!("SoundCloud audio read failed: {}", e.without_url()))?;
-                if body.len() as u64 + chunk.len() as u64 > MAX_PART_BYTES {
-                    return Err("SoundCloud audio segment is too large".to_string());
-                }
-                started = true;
-                bandwidth.acquire(chunk.len(), speed_limit_kbps, cancel_flag).await;
-                if cancel_flag.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Ok(())
-        }
-        .await;
-        if cancel_flag.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        match fetched {
-            Ok(()) => return Ok(Some(body)),
-            Err(e) if !started && attempt == 0 => {
-                crate::logging::debug("soundcloud", format!("retrying segment: {}", e));
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err("SoundCloud audio segment download failed".to_string())
+    let mut body = Vec::new();
+    let fetched = fetch_part(
+        http, url, &mut body, MAX_PART_BYTES, bandwidth, speed_limit_kbps, cancel_flag, |_, _, _| {},
+    )
+    .await?;
+    Ok(fetched.then_some(body))
 }
 
-/// Appends one URL's body to `file`, paced by the shared bandwidth limiter.
-/// Retries once when the request fails before any byte of it was written.
-/// Returns `Ok(false)` when the download was cancelled.
+fn check_part_length(received: u64, expected: Option<u64>) -> Result<(), String> {
+    if received == 0 {
+        return Err("SoundCloud sent an empty audio part".to_string());
+    }
+    if expected.is_some_and(|len| len != received) {
+        return Err("SoundCloud sent an incomplete audio part".to_string());
+    }
+    Ok(())
+}
+
+/// Stream a progressive file or one HLS part to disk or memory. The client's
+/// 30 s read timeout bounds stalls; a total deadline would also charge time
+/// spent waiting for the shared bandwidth limiter. Cancellation interrupts
+/// network waits, never a local write. `false` means the download was cancelled.
 #[allow(clippy::too_many_arguments)]
 async fn fetch_part(
     http: &reqwest::Client,
     url: &Url,
-    file: &mut tokio::fs::File,
-    head: &mut Vec<u8>,
-    written: &mut u64,
+    output: &mut (impl AsyncWrite + Unpin),
+    max_bytes: u64,
     bandwidth: &BandwidthLimiter,
     speed_limit_kbps: u32,
     cancel_flag: &AtomicBool,
-    progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
+    mut progress: impl FnMut(&[u8], u64, Option<u64>),
 ) -> Result<bool, String> {
-    let mut attempt = 0;
+    let mut retried = false;
     loop {
-        attempt += 1;
-        let mut part_written = 0u64;
+        let mut started = false;
         let outcome: Result<bool, String> = async {
-            let response = http
-                .get(url.clone())
-                .timeout(PART_TIMEOUT)
-                .send()
-                .await
-                .map_err(|e| format!("SoundCloud audio request failed: {}", e.without_url()))?;
+            let Some(response) = until_cancelled(http.get(url.clone()).send(), cancel_flag).await else {
+                return Ok(false);
+            };
+            let mut response = response.map_err(|e| format!("SoundCloud audio request failed: {}", e.without_url()))?;
             if !response.status().is_success() {
                 return Err(format!("SoundCloud audio request failed ({})", response.status()));
             }
             let length = response.content_length();
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                if cancel_flag.load(Ordering::Relaxed) {
+            let mut received = 0u64;
+            loop {
+                let Some(read) = until_cancelled(response.chunk(), cancel_flag).await else {
                     return Ok(false);
+                };
+                let Some(chunk) = read.map_err(|e| format!("SoundCloud audio read failed: {}", e.without_url()))? else {
+                    check_part_length(received, length)?;
+                    return Ok(true);
+                };
+                if chunk.is_empty() {
+                    continue;
                 }
-                let chunk = chunk.map_err(|e| format!("SoundCloud audio read failed: {}", e.without_url()))?;
-                if *written + chunk.len() as u64 > MAX_AUDIO_BYTES {
+                // Once writing starts, even the first failed write can have
+                // left partial bytes behind. Never append a retry to them.
+                started = true;
+                received += chunk.len() as u64;
+                if received > max_bytes {
                     return Err("SoundCloud audio is too large".to_string());
                 }
                 bandwidth.acquire(chunk.len(), speed_limit_kbps, cancel_flag).await;
                 if cancel_flag.load(Ordering::Relaxed) {
                     return Ok(false);
                 }
-                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-                let missing = 8usize.saturating_sub(head.len());
-                head.extend_from_slice(&chunk[..missing.min(chunk.len())]);
-                *written += chunk.len() as u64;
-                part_written += chunk.len() as u64;
-                progress(part_written, length);
+                output.write_all(&chunk).await.map_err(|e| e.to_string())?;
+                progress(&chunk, received, length);
             }
-            Ok(true)
         }
         .await;
         match outcome {
-            Err(e) if part_written == 0 && attempt < 2 && !cancel_flag.load(Ordering::Relaxed) => {
+            Err(e) if !started && !retried && !cancel_flag.load(Ordering::Relaxed) => {
                 crate::logging::debug("soundcloud", format!("retrying part: {}", e));
+                retried = true;
             }
             other => return other,
         }
@@ -797,6 +799,17 @@ mod tests {
         assert!(!choice.progressive);
         assert!(!choice.drm);
         assert!(choice.url.contains("aac_160k"));
+    }
+
+    #[test]
+    fn adaptive_master_never_beats_low_bitrate_aac() {
+        let master = transcoding("abr_sq", "hls", "audio/mpegurl; codecs=mp4a", false);
+        let low = transcoding("aac_96k", "hls", "Audio/MP4 ; codecs=mp4a", false);
+        let choice = select_transcoding(&track(vec![master, low]), false).unwrap();
+        assert_eq!(choice.label, "SOUNDCLOUD_AAC_96");
+        for mime in ["audio/mpegurl", "audio/mp4a-latm"] {
+            assert!(select_transcoding(&track(vec![transcoding("abr_sq", "hls", mime, false)]), false).is_err());
+        }
     }
 
     #[test]
@@ -926,6 +939,34 @@ mod tests {
         assert!(parse_hls(&base, "#EXTM3U\n#EXTINF:10,\nhttp://cf-hls-media.sndcdn.com/seg0.mp3\n").is_err());
         assert!(parse_hls(&base, "<html>").is_err());
         assert!(parse_hls(&base, "#EXTM3U\n#EXT-X-ENDLIST\n").is_err());
+    }
+
+    #[test]
+    fn rejects_byte_ranges_on_media_or_initialization_sections() {
+        let base = Url::parse("https://cf-hls-media.sndcdn.com/playlist.m3u8").unwrap();
+        for directive in [
+            "#EXT-X-BYTERANGE:256@1024",
+            "#EXT-X-BYTERANGE:256",
+            "#EXT-X-MAP:URI=\"all.mp4\",BYTERANGE=\"1024@0\"",
+            "#EXT-X-MAP:BYTERANGE=\"1024@0\",URI=\"all.mp4\"",
+        ] {
+            let playlist = format!("#EXTM3U\n{directive}\nall.mp4\n");
+            assert!(parse_hls(&base, &playlist).unwrap_err().contains("byte ranges"));
+        }
+        let playlist = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4?sig=x,BYTERANGE=y\"\nsegment.m4s\n";
+        assert_eq!(parse_hls(&base, playlist).unwrap().parts[0].query(), Some("sig=x,BYTERANGE=y"));
+    }
+
+    #[test]
+    fn initialization_is_not_media_and_every_part_must_supply_bytes() {
+        let base = Url::parse("https://cf-hls-media.sndcdn.com/playlist.m3u8").unwrap();
+        let init_only = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-ENDLIST\n";
+        assert!(parse_hls(&base, init_only).unwrap_err().contains("without media segments"));
+        assert!(check_part_length(0, None).is_err());
+        assert!(check_part_length(0, Some(0)).is_err());
+        assert!(check_part_length(8, Some(512)).is_err());
+        assert!(check_part_length(512, None).is_ok());
+        assert!(check_part_length(512, Some(512)).is_ok());
     }
 
     #[test]

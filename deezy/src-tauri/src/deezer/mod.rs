@@ -74,6 +74,12 @@ pub(crate) fn deezer_id(id: &str) -> Result<&str, String> {
     }
 }
 
+pub(crate) fn is_session_error(message: &str) -> bool {
+    let bytes = message.as_bytes();
+    bytes.windows(4).any(|w| w.eq_ignore_ascii_case(b"csrf"))
+        || bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"token"))
+}
+
 fn extract_string_or_u64(val: &Value) -> Option<String> {
     val.as_str()
         .map(|s| s.to_string())

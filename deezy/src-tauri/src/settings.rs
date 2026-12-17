@@ -557,7 +557,8 @@ impl Settings {
             return Err("Spotify Client ID must be 32 hexadecimal characters".to_string());
         }
 
-        let serialized = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        // Saves write pretty-printed JSON, so that is the size to check.
+        let serialized = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         if serialized.len() as u64 > MAX_SETTINGS_BYTES {
             return Err("Settings are too large to save".to_string());
         }
@@ -686,7 +687,6 @@ impl Settings {
     pub fn save(&self, app: &tauri::AppHandle) -> Result<(), String> {
         // Validate before saving
         self.validate()?;
-        crate::logging::set_track_details(self.log_track_details);
 
         let path = Self::path(app)?;
         // The marker is decided here per storage path, never taken from callers.
@@ -741,6 +741,8 @@ impl Settings {
                         "settings",
                         format!("Secure credential storage unavailable ({}); storing the ARL in settings.json", e),
                     );
+                    // Mark it, or the next load would prefer an older keyring entry.
+                    on_disk.arl_saved_without_keyring = true;
                     let data = serde_json::to_string_pretty(&on_disk).map_err(|e| e.to_string())?;
                     write_private(&path, data.as_bytes())?;
                 }
@@ -751,6 +753,8 @@ impl Settings {
             write_private(&path, data.as_bytes())?;
         }
 
+        // Only once the save has committed.
+        crate::logging::set_track_details(self.log_track_details);
         Ok(())
     }
 }

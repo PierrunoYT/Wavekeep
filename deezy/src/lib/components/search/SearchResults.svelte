@@ -65,7 +65,7 @@
     <span class="col-action"></span>
   </div>
   <div class="results-list">
-    {#each tracks as track (track.id)}
+    {#each tracks as track, index (`${track.id}:${index}`)}
       <div class="track-item">
         <button
           class="btn-play-track"

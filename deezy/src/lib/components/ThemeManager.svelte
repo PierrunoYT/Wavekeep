@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { theme, type AppSettings } from '$lib/stores';
   import { isSafeThemeColor } from '$lib/themeColors';
+  import { _ } from 'svelte-i18n';
   
   interface ThemeColors {
     'bg-darkest': string;
@@ -133,9 +134,9 @@
       applyThemeColors(themeData.colors);
       selectedTheme = themeName;
       
-      showStatus(`Theme "${themeData.name}" applied successfully`, 'success');
+      showStatus($_('themeManager.status.applied', { values: { name: themeData.name } }), 'success');
     } catch (err) {
-      showStatus(`Failed to apply theme: ${err}`, 'error');
+      showStatus($_('themeManager.status.applyFailed', { values: { error: String(err) } }), 'error');
     } finally {
       loading = false;
     }
@@ -151,14 +152,14 @@
       clearThemeColors();
       selectedTheme = null;
       
-      showStatus('Reset to default dark theme', 'success');
+      showStatus($_('themeManager.status.resetDone'), 'success');
     } catch (err) {
-      showStatus(`Failed to reset theme: ${err}`, 'error');
+      showStatus($_('themeManager.status.resetFailed', { values: { error: String(err) } }), 'error');
     }
   }
   
   async function deleteTheme(themeName: string): Promise<void> {
-    if (!confirm(`Are you sure you want to delete the theme "${themeName}"?`)) {
+    if (!confirm($_('themeManager.status.deleteConfirm', { values: { name: themeName } }))) {
       return;
     }
     
@@ -170,9 +171,9 @@
       }
       
       await loadCustomThemes();
-      showStatus(`Theme "${themeName}" deleted`, 'success');
+      showStatus($_('themeManager.status.deleted', { values: { name: themeName } }), 'success');
     } catch (err) {
-      showStatus(`Failed to delete theme: ${err}`, 'error');
+      showStatus($_('themeManager.status.deleteFailed', { values: { error: String(err) } }), 'error');
     }
   }
   
@@ -181,11 +182,11 @@
     try {
       const themeName = await invoke<string>('import_theme_file');
       await loadCustomThemes();
-      showStatus(`Theme "${themeName}" imported successfully`, 'success');
+      showStatus($_('themeManager.status.imported', { values: { name: themeName } }), 'success');
     } catch (err) {
       const errorMsg = String(err);
       if (!errorMsg.includes('cancelled')) {
-        showStatus(`Failed to import theme: ${errorMsg}`, 'error');
+        showStatus($_('themeManager.status.importFailed', { values: { error: errorMsg } }), 'error');
       }
     } finally {
       loading = false;
@@ -194,7 +195,7 @@
   
   async function exportTheme(): Promise<void> {
     if (!exportName.trim()) {
-      showStatus('Please enter a theme name', 'error');
+      showStatus($_('themeManager.status.nameRequired'), 'error');
       return;
     }
     
@@ -210,10 +211,10 @@
       await invoke('save_custom_theme', { theme: themeData });
       await loadCustomThemes();
       
-      showStatus(`Theme "${exportName}" exported successfully`, 'success');
+      showStatus($_('themeManager.status.exported', { values: { name: exportName } }), 'success');
       resetExportForm();
     } catch (err) {
-      showStatus(`Failed to export theme: ${err}`, 'error');
+      showStatus($_('themeManager.status.exportFailed', { values: { error: String(err) } }), 'error');
     } finally {
       loading = false;
     }
@@ -232,18 +233,22 @@
     try {
       await invoke('create_example_themes');
       await loadCustomThemes();
-      showStatus('Example themes added successfully', 'success');
+      showStatus($_('themeManager.status.examplesAdded'), 'success');
     } catch (err) {
-      showStatus(`Failed to create example themes: ${err}`, 'error');
+      showStatus($_('themeManager.status.examplesFailed', { values: { error: String(err) } }), 'error');
     } finally {
       loading = false;
     }
   }
   
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
   function showStatus(msg: string, type: 'success' | 'error' | 'info'): void {
+    // An older message's timer must not clear a newer message.
+    clearTimeout(statusTimer);
     statusMsg = msg;
     statusType = type;
-    setTimeout(() => statusMsg = '', 3000);
+    statusTimer = setTimeout(() => statusMsg = '', 3000);
   }
   
   function getColorPreview(colors: ThemeColors): string[] {
@@ -286,7 +291,7 @@
 
 <div class="theme-manager">
   <div class="manager-header">
-    <h3>Custom Themes</h3>
+    <h3>{$_('themeManager.title')}</h3>
     <div class="header-actions">
       <button class="btn-secondary" onclick={importTheme} disabled={loading}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -294,7 +299,7 @@
           <polyline points="7 10 12 15 17 10"/>
           <line x1="12" y1="15" x2="12" y2="3"/>
         </svg>
-        Import Theme
+        {$_('themeManager.import')}
       </button>
       <button class="btn-secondary" onclick={() => showExportModal = true}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -302,7 +307,7 @@
           <polyline points="17 8 12 3 7 8"/>
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
-        Export Current
+        {$_('themeManager.exportCurrent')}
       </button>
       <button class="btn-secondary" onclick={createExamples} disabled={loading}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -310,7 +315,7 @@
           <line x1="12" y1="8" x2="12" y2="16"/>
           <line x1="8" y1="12" x2="16" y2="12"/>
         </svg>
-        Add Examples
+        {$_('themeManager.addExamples')}
       </button>
     </div>
   </div>
@@ -320,8 +325,8 @@
       <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
       </svg>
-      <p>No custom themes yet</p>
-      <p class="hint">Import a theme file or create example themes to get started</p>
+      <p>{$_('themeManager.empty')}</p>
+      <p class="hint">{$_('themeManager.emptyHint')}</p>
     </div>
   {:else}
     <div class="themes-grid">
@@ -336,11 +341,11 @@
           <div class="theme-info">
             <h4>{normalizedName}</h4>
             {#if themeData}
-              <p class="theme-description">{themeData.description || 'Custom theme'}</p>
+              <p class="theme-description">{themeData.description || $_('themeManager.customTheme')}</p>
               {#if themeData.author}
-                <p class="theme-author">by {themeData.author}</p>
+                <p class="theme-author">{$_('themeManager.by', { values: { author: themeData.author } })}</p>
               {/if}
-              <div class="color-preview" role="img" aria-label="Theme color palette">
+              <div class="color-preview" role="img" aria-label={$_('themeManager.palette')}>
                 {#each getColorPreview(themeData.colors) as color, index (color + index)}
                   <div class="color-swatch" style:background-color={isSafeThemeColor(color) ? color : null} title={color}></div>
                 {/each}
@@ -353,17 +358,17 @@
               onclick={() => applyCustomTheme(themeName)}
               disabled={loading || isActive}
               type="button"
-              aria-label={isActive ? 'Currently active theme' : `Apply theme ${normalizedName}`}
+              aria-label={isActive ? $_('themeManager.activeAria') : $_('themeManager.applyAria', { values: { name: normalizedName } })}
             >
-              {isActive ? 'Active' : 'Apply'}
+              {isActive ? $_('themeManager.active') : $_('themeManager.apply')}
             </button>
             <button 
               class="btn-delete" 
               onclick={() => deleteTheme(themeName)}
               disabled={loading}
               type="button"
-              aria-label="Delete theme {normalizedName}"
-              title="Delete theme"
+              aria-label={$_('themeManager.deleteAria', { values: { name: normalizedName } })}
+              title={$_('themeManager.deleteTitle')}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <polyline points="3 6 5 6 21 6"/>
@@ -382,7 +387,7 @@
         <polyline points="1 4 1 10 7 10"/>
         <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
       </svg>
-      Reset to Default Theme
+      {$_('themeManager.reset')}
     </button>
   </div>
   
@@ -400,12 +405,12 @@
     onkeydown={handleExportOverlayKeydown}
     role="button"
     tabindex="0"
-    aria-label="Close export theme dialog"
+    aria-label={$_('themeManager.closeExport')}
   >
     <div class="modal-content">
       <div class="modal-header">
-        <h3>Export Current Theme</h3>
-        <button class="btn-close" onclick={closeExportModal} aria-label="Close export theme dialog">
+        <h3>{$_('themeManager.exportTitle')}</h3>
+        <button class="btn-close" onclick={closeExportModal} aria-label={$_('themeManager.closeExport')}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"/>
             <line x1="6" y1="6" x2="18" y2="18"/>
@@ -415,31 +420,31 @@
       
       <div class="modal-body">
         <div class="form-group">
-          <label for="theme-name">Theme Name *</label>
+          <label for="theme-name">{$_('themeManager.nameLabel')}</label>
           <input 
             type="text" 
             id="theme-name" 
             bind:value={exportName}
-            placeholder="My Awesome Theme"
+            placeholder={$_('themeManager.namePlaceholder')}
           />
         </div>
         
         <div class="form-group">
-          <label for="theme-author">Author</label>
+          <label for="theme-author">{$_('themeManager.author')}</label>
           <input 
             type="text" 
             id="theme-author" 
             bind:value={exportAuthor}
-            placeholder="Your name"
+            placeholder={$_('themeManager.authorPlaceholder')}
           />
         </div>
         
         <div class="form-group">
-          <label for="theme-description">Description</label>
+          <label for="theme-description">{$_('themeManager.description')}</label>
           <textarea 
             id="theme-description" 
             bind:value={exportDescription}
-            placeholder="A brief description of your theme"
+            placeholder={$_('themeManager.descriptionPlaceholder')}
             rows="3"
           ></textarea>
         </div>
@@ -447,20 +452,20 @@
         <div class="form-group">
           <label class="checkbox-label">
             <input type="checkbox" bind:checked={exportAsLight} />
-            <span>Export as light theme</span>
+            <span>{$_('themeManager.asLight')}</span>
           </label>
           <p class="form-hint">
-            Check this if you want to export the default light theme colors instead of dark theme colors.
+            {$_('themeManager.asLightHint')}
           </p>
         </div>
       </div>
       
       <div class="modal-footer">
         <button class="btn-secondary" onclick={closeExportModal}>
-          Cancel
+          {$_('themeManager.cancel')}
         </button>
         <button class="btn-primary" onclick={exportTheme} disabled={loading}>
-          {loading ? 'Exporting...' : 'Export Theme'}
+          {loading ? $_('themeManager.exporting') : $_('themeManager.export')}
         </button>
       </div>
     </div>

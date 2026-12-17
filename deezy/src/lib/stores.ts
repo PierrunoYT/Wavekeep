@@ -8,6 +8,7 @@ export type QualityOption =
   | 'FLAC'
   | 'SPOTIFY_96'
   | 'SPOTIFY_160'
+  | 'SPOTIFY_256'
   | 'SPOTIFY_320'
   | 'SPOTIFY_AAC'
   | 'SOUNDCLOUD'

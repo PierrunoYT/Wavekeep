@@ -121,7 +121,7 @@
     keyboardShortcuts.register('focus-search', {
       key: 'f',
       ctrl: true,
-      description: 'Focus search input',
+      description: 'shortcuts.items.focusSearch',
       category: 'search',
       action: () => {
         searchInputRef?.focus();
@@ -131,7 +131,7 @@
 
     keyboardShortcuts.register('clear-search', {
       key: 'Escape',
-      description: 'Clear search / Go back',
+      description: 'shortcuts.items.clearSearch',
       category: 'search',
       action: handleEscapeAction
     });
@@ -569,7 +569,7 @@
   async function downloadTrack(track: Track): Promise<void> {
     const trackId = String(track.id);
     const state = downloadStates.get(trackId);
-    if (['resolving', 'downloading', 'tagging', 'complete'].includes(state ?? '')) return;
+    if (['resolving', 'downloading', 'tagging'].includes(state ?? '')) return;
     await downloadQueueManager.addToQueue(track);
   }
 

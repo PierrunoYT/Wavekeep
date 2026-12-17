@@ -31,6 +31,18 @@
     return new Date(year, month - 1, day);
   }
 
+  /** The same moment `months` calendar months ago, clamped to the month's last day. */
+  function monthsAgo(now: Date, months: number): Date {
+    const date = new Date(now);
+    date.setDate(1);
+    date.setMonth(date.getMonth() - months);
+    const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    date.setDate(Math.min(now.getDate(), lastDay));
+    return date;
+  }
+
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
   function filterHistoryByDateRange(items: DownloadItem[]): DownloadItem[] {
     if (selectedDateRange === 'all') {
       return items;
@@ -44,10 +56,10 @@
         cutoffDate.setDate(now.getDate() - 7);
         break;
       case 'month':
-        cutoffDate.setMonth(now.getMonth() - 1);
+        cutoffDate = monthsAgo(now, 1);
         break;
       case 'year':
-        cutoffDate.setFullYear(now.getFullYear() - 1);
+        cutoffDate = monthsAgo(now, 12);
         break;
       case 'custom':
         if (startDate && endDate) {
@@ -89,6 +101,7 @@
       return;
     }
 
+    clearTimeout(closeTimer);
     isExporting = true;
     exportMessage = null;
 
@@ -110,7 +123,7 @@
         text: $_('downloads.export.success', { values: { path: result } })
       };
 
-      setTimeout(() => {
+      closeTimer = setTimeout(() => {
         onClose();
         exportMessage = null;
       }, 2000);

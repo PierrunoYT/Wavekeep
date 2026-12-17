@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { get } from 'svelte/store';
+import { _ } from 'svelte-i18n';
 import {
   activeDownloads,
   downloadQueue,
@@ -151,14 +152,12 @@ class TrayManager {
     downloadsPaused: boolean
   ): string {
     if (downloadsActive) {
-      const totalDownloads = active + queueLength;
-      const plural = totalDownloads !== 1 ? 's' : '';
-      return `${DEFAULT_TOOLTIP} - ${totalDownloads} download${plural} in progress`;
+      const count = active + queueLength;
+      return `${DEFAULT_TOOLTIP} - ${get(_)('tray.tooltipActive', { values: { count } })}`;
     }
     
     if (downloadsPaused) {
-      const plural = pausedCount !== 1 ? 's' : '';
-      return `${DEFAULT_TOOLTIP} - ${pausedCount} download${plural} paused`;
+      return `${DEFAULT_TOOLTIP} - ${get(_)('tray.tooltipPaused', { values: { count: pausedCount } })}`;
     }
     
     return DEFAULT_TOOLTIP;

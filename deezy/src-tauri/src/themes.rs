@@ -106,18 +106,36 @@ fn is_css_color(value: &str) -> bool {
         return false;
     };
     // Both syntaxes: "rgba(1, 2, 3, 0.5)" and "rgb(1 2 3 / 50%)".
-    let arguments: Vec<&str> = arguments
-        .split([',', '/', ' '])
-        .filter(|argument| !argument.is_empty())
-        .collect();
-    (3..=4).contains(&arguments.len()) && arguments.iter().all(|argument| is_css_number(argument))
+    let arguments: Vec<&str> = if arguments.contains(',') {
+        if arguments.contains('/') {
+            return false;
+        }
+        let parts: Vec<&str> = arguments.split(',').map(str::trim).collect();
+        if !(3..=4).contains(&parts.len()) || parts.iter().any(|p| p.is_empty() || p.contains(char::is_whitespace)) {
+            return false;
+        }
+        parts
+    } else {
+        let mut sides = arguments.split('/');
+        let colour: Vec<&str> = sides.next().unwrap_or_default().split_whitespace().collect();
+        let alpha: Vec<&str> = sides.next().map(|a| a.split_whitespace().collect()).unwrap_or_default();
+        if sides.next().is_some() || colour.len() != 3 || alpha.len() > 1 {
+            return false;
+        }
+        colour.into_iter().chain(alpha).collect()
+    };
+    let hue_function = function.starts_with("hsl");
+    arguments
+        .iter()
+        .enumerate()
+        .all(|(i, argument)| is_css_number(argument, hue_function && i == 0))
 }
 
-/// A number with an optional sign and an optional `%` or `deg` unit.
-fn is_css_number(token: &str) -> bool {
+/// A number with an optional sign and an optional `%` unit, or `deg` for a hue.
+fn is_css_number(token: &str, hue: bool) -> bool {
     let number = token
         .strip_suffix('%')
-        .or_else(|| token.strip_suffix("deg"))
+        .or_else(|| if hue { token.strip_suffix("deg") } else { None })
         .unwrap_or(token);
     let digits = number.strip_prefix(['+', '-']).unwrap_or(number);
     digits.bytes().any(|b| b.is_ascii_digit())

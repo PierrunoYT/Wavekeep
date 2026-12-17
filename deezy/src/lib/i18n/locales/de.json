@@ -245,6 +245,7 @@
       "customFolderTemplateRequired": "Benutzerdefinierte Ordnervorlage ist erforderlich.",
       "historyCleared": "Suchverlauf erfolgreich gelöscht!",
       "clearHistoryFailed": "Suchverlauf konnte nicht gelöscht werden: {error}",
+      "saveFailed": "Einstellung konnte nicht gespeichert werden: {error}",
       "saved": "Einstellungen gespeichert."
     },
     "skipExisting": {
@@ -352,7 +353,76 @@
   "time": {
     "duration": "{minutes}:{seconds}"
   },
+  "shortcuts": {
+    "title": "Tastenkürzel",
+    "close": "Dialog schließen",
+    "keysLabel": "Tastenkürzel: {keys}",
+    "categories": { "navigation": "Navigation", "search": "Suche & Aktionen", "general": "Allgemein" },
+    "items": {
+      "viewSearch": "Zur Suche wechseln",
+      "viewDownloads": "Zu den Downloads wechseln",
+      "viewSettings": "Zu den Einstellungen wechseln",
+      "openSettings": "Einstellungen öffnen",
+      "help": "Tastenkürzel anzeigen",
+      "playPause": "Audiovorschau abspielen/pausieren",
+      "minimizeToTray": "In den Infobereich minimieren",
+      "focusSearch": "Suchfeld fokussieren",
+      "clearSearch": "Suche leeren / Zurück"
+    }
+  },
+  "warnings": {
+    "tagsNotWritten": "Warnung: Tags wurden nicht geschrieben - {error}"
+  },
+  "themeManager": {
+    "title": "Eigene Designs",
+    "import": "Design importieren",
+    "exportCurrent": "Aktuelles exportieren",
+    "addExamples": "Beispiele hinzufügen",
+    "empty": "Noch keine eigenen Designs",
+    "emptyHint": "Importiere eine Design-Datei oder erstelle Beispiel-Designs, um loszulegen",
+    "customTheme": "Eigenes Design",
+    "by": "von {author}",
+    "palette": "Farbpalette des Designs",
+    "active": "Aktiv",
+    "apply": "Anwenden",
+    "activeAria": "Aktuell aktives Design",
+    "applyAria": "Design {name} anwenden",
+    "deleteAria": "Design {name} löschen",
+    "deleteTitle": "Design löschen",
+    "reset": "Auf Standard-Design zurücksetzen",
+    "closeExport": "Dialog zum Exportieren schließen",
+    "exportTitle": "Aktuelles Design exportieren",
+    "nameLabel": "Name des Designs *",
+    "namePlaceholder": "Mein tolles Design",
+    "author": "Autor",
+    "authorPlaceholder": "Dein Name",
+    "description": "Beschreibung",
+    "descriptionPlaceholder": "Eine kurze Beschreibung deines Designs",
+    "asLight": "Als helles Design exportieren",
+    "asLightHint": "Aktiviere dies, um die Farben des hellen Standard-Designs statt des dunklen zu exportieren.",
+    "cancel": "Abbrechen",
+    "exporting": "Exportiere...",
+    "export": "Design exportieren",
+    "status": {
+      "applied": "Design \"{name}\" angewendet",
+      "applyFailed": "Design konnte nicht angewendet werden: {error}",
+      "resetDone": "Auf das dunkle Standard-Design zurückgesetzt",
+      "resetFailed": "Design konnte nicht zurückgesetzt werden: {error}",
+      "deleteConfirm": "Soll das Design \"{name}\" wirklich gelöscht werden?",
+      "deleted": "Design \"{name}\" gelöscht",
+      "deleteFailed": "Design konnte nicht gelöscht werden: {error}",
+      "imported": "Design \"{name}\" importiert",
+      "importFailed": "Design konnte nicht importiert werden: {error}",
+      "nameRequired": "Bitte gib einen Namen für das Design ein",
+      "exported": "Design \"{name}\" exportiert",
+      "exportFailed": "Design konnte nicht exportiert werden: {error}",
+      "examplesAdded": "Beispiel-Designs hinzugefügt",
+      "examplesFailed": "Beispiel-Designs konnten nicht erstellt werden: {error}"
+    }
+  },
   "notifications": {
+    "batchComplete": "Downloads abgeschlossen",
+    "batchCompleteBody": "{count, plural, one {# Titel wurde} other {# Titel wurden}} heruntergeladen",
     "downloadComplete": "Download Abgeschlossen",
     "downloadCompleteBody": "{title} wurde erfolgreich heruntergeladen.",
     "downloadFailed": "Download Fehlgeschlagen",
@@ -472,6 +542,8 @@
     }
   },
   "tray": {
+    "tooltipActive": "{count, plural, one {# Download läuft} other {# Downloads laufen}}",
+    "tooltipPaused": "{count, plural, one {# Download pausiert} other {# Downloads pausiert}}",
     "showHide": "Anzeigen/Ausblenden",
     "idle": "Keine aktiven Downloads",
     "active": "Downloads laufen…",

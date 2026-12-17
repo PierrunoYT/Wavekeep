@@ -14,6 +14,11 @@ const API_HOST: &str = "api.spotify.com";
 /// Longest `Retry-After` worth sleeping through before giving up.
 pub(super) const MAX_RETRY_WAIT_SECS: u64 = 5;
 
+/// Up to 10,000 playlists at 50 per page. Also bounds broken links that
+/// keep yielding empty pages or repeatedly serve the same page.
+const MAX_PAGES: usize = 200;
+const INCOMPLETE_LIST: &str = "Spotify returned more results than Wavekeep can load. The list would be incomplete.";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SpotifyTrack {
     /// `spotify:<base62>` so the download queue can route it without a flag.
@@ -84,17 +89,40 @@ pub struct SpotifyPlaylist {
     pub provider: String,
 }
 
+#[derive(Default)]
+struct Retries {
+    refreshed: bool,
+    throttled: u8,
+}
+
+#[derive(Debug, PartialEq)]
+enum Retry {
+    Refresh,
+    Wait,
+    Stop,
+}
+
+impl Retries {
+    fn next(&mut self, status: u16, wait: u64) -> Retry {
+        match status {
+            401 if !self.refreshed => {
+                self.refreshed = true;
+                Retry::Refresh
+            }
+            429 if self.throttled < 2 && wait <= MAX_RETRY_WAIT_SECS => {
+                self.throttled += 1;
+                Retry::Wait
+            }
+            _ => Retry::Stop,
+        }
+    }
+}
+
 impl SpotifyClient {
     async fn get_json(&self, url: &str, query: &[(&str, String)]) -> Result<Value, String> {
-        let mut refreshed = false;
-        let mut throttled = 0;
+        let mut retries = Retries::default();
+        let mut token = self.access_token().await?;
         loop {
-            let token = if refreshed {
-                self.refresh_token().await?
-            } else {
-                self.access_token().await?
-            };
-
             let response = self
                 .http
                 .get(url)
@@ -102,7 +130,7 @@ impl SpotifyClient {
                 .query(query)
                 .send()
                 .await
-                .map_err(|e| format!("Spotify request failed: {}", e))?;
+                .map_err(|e| format!("Spotify request failed: {}", e.without_url()))?;
 
             let status = response.status();
             // Spotify's 429 carries the wait in seconds. Short waits are worth
@@ -114,8 +142,24 @@ impl SpotifyClient {
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(1)
                 .max(1);
-            // Spotify's 429 body can be plain text; parse it leniently so a
-            // rate limit is still reported as one instead of a parse error.
+            if status.as_u16() == 429 {
+                crate::logging::warn(
+                    "spotify",
+                    format!("Web API rate limited (Retry-After {}s, attempt {})", retry_after, retries.throttled + 1),
+                );
+            }
+            match retries.next(status.as_u16(), retry_after) {
+                Retry::Refresh => {
+                    token = self.bearer_token(Some(&token)).await?;
+                    continue;
+                }
+                Retry::Wait => {
+                    tokio::time::sleep(Duration::from_secs(retry_after)).await;
+                    continue;
+                }
+                Retry::Stop if status.as_u16() == 429 => return Err(rate_limit_message()),
+                Retry::Stop => {}
+            }
             let bytes = read_capped(response, MAX_RESPONSE_BYTES, "Spotify response").await?;
             let body: Value = match serde_json::from_slice(&bytes) {
                 Ok(value) => value,
@@ -124,24 +168,6 @@ impl SpotifyClient {
                 }
                 Err(_) => Value::Null,
             };
-
-            if status.as_u16() == 401 && !refreshed {
-                refreshed = true;
-                continue;
-            }
-
-            if status.as_u16() == 429 {
-                crate::logging::warn(
-                    "spotify",
-                    format!("Web API rate limited (Retry-After {}s, attempt {})", retry_after, throttled + 1),
-                );
-                if throttled < 2 && retry_after <= MAX_RETRY_WAIT_SECS {
-                    throttled += 1;
-                    tokio::time::sleep(Duration::from_secs(retry_after)).await;
-                    continue;
-                }
-                return Err(rate_limit_message());
-            }
 
             if !status.is_success() {
                 return Err(format!(
@@ -156,29 +182,24 @@ impl SpotifyClient {
     }
 
     /// Follows Spotify's `next` links so long albums/playlists are complete.
-    async fn get_paged(&self, url: &str, limit: usize) -> Result<Vec<Value>, String> {
+    async fn get_paged<T>(
+        &self,
+        url: String,
+        limit: usize,
+        parse: fn(&Value) -> Option<T>,
+    ) -> Result<Vec<T>, String> {
         let mut items = Vec::new();
-        let mut next = Some(url.to_string());
+        let mut next = Some(url);
+        let mut remaining = limit;
         let mut pages = 0;
-
         while let Some(page_url) = next {
-            if items.len() >= limit || pages >= 50 {
-                break;
-            }
-            let body = self.get_json(&page_url, &[]).await?;
-            if let Some(page_items) = body["items"].as_array() {
-                items.extend(page_items.iter().cloned());
-            }
-            next = body["next"].as_str().map(str::to_string);
-            // The bearer token goes with every page, so only follow links
-            // back to the Web API itself.
-            if next.as_deref().is_some_and(|link| !is_web_api_link(link)) {
-                crate::logging::warn("spotify", "Web API returned a pagination link to another host; stopped paging");
-                return Err("Spotify returned an unexpected pagination link".to_string());
-            }
+            let mut body = self.get_json(&page_url, &[]).await?;
+            let rows = body["items"].as_array().ok_or("Invalid Spotify list response")?;
+            remaining = remaining.checked_sub(rows.len()).ok_or(INCOMPLETE_LIST)?;
+            items.extend(rows.iter().filter_map(parse));
             pages += 1;
+            next = next_page(body.get_mut("next").map(Value::take), pages, remaining)?;
         }
-
         Ok(items)
     }
 
@@ -222,7 +243,7 @@ impl SpotifyClient {
         match self.search_albums_web(query, limit).await {
             Err(error) if is_rate_limited(&error) => {
                 match pathfinder::search_album_uris(self, query, limit).await {
-                    Ok(uris) => Ok(ap::albums_from_uris(&self.session, uris).await),
+                    Ok(uris) => ap::albums_from_uris(&self.session, uris).await,
                     Err(fallback) => Err(format!("{} Fallback: {}", error, fallback)),
                 }
             }
@@ -310,17 +331,12 @@ impl SpotifyClient {
 
     async fn artist_albums_web(&self, artist_id: &str) -> Result<Vec<SpotifyAlbum>, String> {
         let artist_id = validate_id(artist_id, "artist")?;
-        let items = self
-            .get_paged(
-                &format!(
-                    "{}/artists/{}/albums?include_groups=album,single&limit=50",
-                    API, artist_id
-                ),
-                1000,
-            )
-            .await?;
-
-        Ok(items.iter().filter_map(album_from_value).collect())
+        self.get_paged(
+            format!("{}/artists/{}/albums?include_groups=album,single&limit=50", API, artist_id),
+            1000,
+            album_from_value,
+        )
+        .await
     }
 
     pub async fn search_playlists(
@@ -348,11 +364,20 @@ impl SpotifyClient {
     }
 
     pub async fn user_playlists(&self) -> Result<Vec<SpotifyPlaylist>, String> {
-        let items = self
-            .get_paged(&format!("{}/me/playlists?limit=50", API), 10000)
-            .await?;
+        self.get_paged(format!("{}/me/playlists?limit=50", API), 10_000, playlist_from_value).await
+    }
+}
 
-        Ok(items.iter().filter_map(playlist_from_value).collect())
+fn next_page(next: Option<Value>, pages: usize, remaining: usize) -> Result<Option<String>, String> {
+    match next {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(link)) if is_web_api_link(&link) => {
+            if pages >= MAX_PAGES || remaining == 0 {
+                return Err(INCOMPLETE_LIST.to_string());
+            }
+            Ok(Some(link))
+        }
+        _ => Err("Spotify returned an unexpected pagination link".to_string()),
     }
 }
 
@@ -522,6 +547,27 @@ mod rate_limit_tests {
     fn detects_its_own_rate_limit_message_only() {
         assert!(is_rate_limited(&rate_limit_message()));
         assert!(!is_rate_limited("Spotify API error (500): boom"));
+    }
+
+    #[test]
+    fn rate_limits_after_a_401_never_request_another_refresh() {
+        let mut retries = Retries::default();
+        assert_eq!(retries.next(401, 0), Retry::Refresh);
+        assert_eq!(retries.next(429, 1), Retry::Wait);
+        assert_eq!(retries.next(429, 5), Retry::Wait);
+        assert_eq!(retries.next(429, 1), Retry::Stop);
+        assert_eq!(retries.next(401, 0), Retry::Stop);
+        assert_eq!(Retries::default().next(429, 6), Retry::Stop);
+    }
+
+    #[test]
+    fn long_playlists_continue_or_explicitly_report_truncation() {
+        let link = "https://api.spotify.com/v1/me/playlists?offset=2500&limit=50";
+        let next = || Some(Value::String(link.to_string()));
+        assert_eq!(next_page(next(), 50, 7500).unwrap().as_deref(), Some(link));
+        assert!(next_page(next(), MAX_PAGES, 1).is_err());
+        assert!(next_page(next(), 1, 0).is_err());
+        assert_eq!(next_page(Some(Value::Null), MAX_PAGES, 0).unwrap(), None);
     }
 
     #[test]

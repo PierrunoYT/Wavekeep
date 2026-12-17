@@ -385,6 +385,10 @@ fn write_file_tags_blocking(filePath: String, tags: WriteTagData) -> Result<(), 
         None
     };
 
+    // One write at a time: two edits of the same file would otherwise race on
+    // the in-place write and on each other's safety copy.
+    static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     with_backup(path, || write_tags_to(path, &ext, &tags, new_cover))
 }
 
@@ -433,16 +437,22 @@ fn write_tags_to(
                 ));
             }
 
+            // The editor shows the first comment; any others are kept as they are.
+            let mut comments: Vec<id3::frame::Comment> = tag.comments().cloned().collect();
+            let (lang, description) = comments
+                .first()
+                .map(|c| (c.lang.clone(), c.description.clone()))
+                .unwrap_or_else(|| ("eng".to_string(), String::new()));
             tag.remove("COMM");
+            let others = if comments.is_empty() { Vec::new() } else { comments.split_off(1) };
             if let Some(v) = non_empty(&tags.comment) {
                 tag.add_frame(id3::Frame::with_content(
                     "COMM",
-                    id3::Content::Comment(id3::frame::Comment {
-                        lang: "eng".to_string(),
-                        description: String::new(),
-                        text: v.to_string(),
-                    }),
+                    id3::Content::Comment(id3::frame::Comment { lang, description, text: v.to_string() }),
                 ));
+            }
+            for other in others {
+                tag.add_frame(id3::Frame::with_content("COMM", id3::Content::Comment(other)));
             }
 
             // Remove or replace the picture the editor showed, which is not
@@ -472,6 +482,13 @@ fn write_tags_to(
                 .map_err(|e| format!("FLAC read error: {}", e))?;
 
             let mut set_or_remove = |keys: &[&str], value: Option<String>| {
+                // The editor shows only the first value; an unchanged field keeps
+                // all of its values (e.g. several ARTIST entries).
+                if let Some(v) = &value {
+                    if tag.get_vorbis(keys[0]).and_then(|mut e| e.next()) == Some(v.as_str()) {
+                        return;
+                    }
+                }
                 for key in keys { tag.remove_vorbis(key); }
                 if let Some(v) = value { tag.set_vorbis(keys[0], vec![v]); }
             };
@@ -588,16 +605,23 @@ fn backup_path(path: &std::path::Path) -> std::path::PathBuf {
     path.with_file_name(format!(".{}.{:08x}.wavekeep.bak", name, nanos ^ std::process::id()))
 }
 
-fn same_file_state(before: &std::fs::Metadata, path: &std::path::Path) -> bool {
-    match std::fs::metadata(path) {
-        Ok(now) => {
-            now.len() == before.len()
-                && match (now.modified(), before.modified()) {
-                    (Ok(a), Ok(b)) => a == b,
-                    _ => false,
-                }
+fn files_equal(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::Read;
+
+    let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    if fa.metadata()?.len() != fb.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let n = fa.read(&mut ba)?;
+        if n == 0 {
+            return Ok(true);
         }
-        Err(_) => false,
+        fb.read_exact(&mut bb[..n])?;
+        if ba[..n] != bb[..n] {
+            return Ok(false);
+        }
     }
 }
 
@@ -613,19 +637,23 @@ where
 {
     use std::io::Write;
 
-    let before = std::fs::metadata(path)
-        .map_err(|e| format!("Failed to inspect audio file: {}", e))?;
+    std::fs::metadata(path).map_err(|e| format!("Failed to inspect audio file: {}", e))?;
     let backup = backup_path(path);
+    let mut source = std::fs::File::open(path)
+        .map_err(|e| format!("Could not make a safety copy, so nothing was changed: {}", e))?;
+    // `create_new` fails if a backup of that name exists; that file is not
+    // ours, so it is only removed when this call created it.
+    let mut copy = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&backup)
+        .map_err(|e| format!("Could not make a safety copy, so nothing was changed: {}", e))?;
     let made = (|| -> std::io::Result<()> {
-        let mut source = std::fs::File::open(path)?;
-        let mut copy = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&backup)?;
         std::io::copy(&mut source, &mut copy)?;
         copy.flush()?;
         copy.sync_all()
     })();
+    drop(copy);
     if let Err(e) = made {
         let _ = std::fs::remove_file(&backup);
         return Err(format!("Could not make a safety copy, so nothing was changed: {}", e));
@@ -642,7 +670,8 @@ where
         Err(e) => e,
     };
 
-    if same_file_state(&before, path) {
+    // Length and mtime cannot prove the file is untouched; the bytes can.
+    if files_equal(path, &backup).unwrap_or(false) {
         let _ = std::fs::remove_file(&backup);
         return Err(error);
     }

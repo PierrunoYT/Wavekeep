@@ -20,10 +20,43 @@ pub struct TrackTags {
     pub isrc: Option<String>,
 }
 
+/// Taggers may truncate before rewriting. Replace only our private download
+/// temp file, and only once the complete tagged copy has reached disk.
+pub(crate) fn tag_copy(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let dir = path.parent().ok_or("Missing tag directory")?;
+    let copy = tempfile::Builder::new()
+        .prefix(".wavekeep-tags-")
+        .suffix(crate::paths::IN_PROGRESS_SUFFIX)
+        .tempfile_in(dir)
+        .map_err(|e| format!("Cannot create tag copy: {e}"))?
+        .into_temp_path();
+    std::fs::copy(path, &copy).map_err(|e| format!("Cannot copy audio for tagging: {e}"))?;
+    write(&copy)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&copy)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| format!("Cannot flush tags: {e}"))?;
+    copy.persist(path)
+        .map_err(|e| format!("Cannot save tagged audio: {}", e.error))
+}
+
 /// Writes Vorbis comments (OGG/FLAC), ID3v2 (MP3) or MP4 ilst tags plus the
 /// album cover. Uses one tag model for every container Spotify, SoundCloud and
 /// YouTube can deliver.
 pub fn write_tags(
+    path: &Path,
+    track: &TrackTags,
+    cover: Option<Vec<u8>>,
+    ext: &str,
+) -> Result<(), String> {
+    tag_copy(path, |copy| write_tags_in_place(copy, track, cover, ext))
+}
+
+fn write_tags_in_place(
     path: &Path,
     track: &TrackTags,
     cover: Option<Vec<u8>>,
@@ -90,4 +123,34 @@ pub fn write_tags(
     tagged
         .save_to_path(path, WriteOptions::default())
         .map_err(|e| format!("Tag write error: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tag_copy;
+    use std::fs;
+
+    #[test]
+    fn interrupted_tag_rewrites_preserve_original_and_clean_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.wavekeep.part");
+        fs::write(&path, b"original").unwrap();
+        for panic in [false, true] {
+            let result = std::panic::catch_unwind(|| {
+                tag_copy(&path, |copy| {
+                    fs::write(copy, b"partial").unwrap();
+                    if panic { panic!("tagger failed"); }
+                    Err("disk full".into())
+                })
+            });
+            assert!(matches!(result, Err(_) | Ok(Err(_))));
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        tag_copy(&path, |copy| {
+            assert_eq!(fs::read(copy).unwrap(), b"original");
+            fs::write(copy, b"tagged").map_err(|e| e.to_string())
+        }).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"tagged");
+    }
 }

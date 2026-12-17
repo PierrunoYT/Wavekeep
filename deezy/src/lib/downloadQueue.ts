@@ -37,14 +37,16 @@ class DownloadQueueManager {
   private activeTrackIds = new Set<string>();
   private canceledDownloads = new Set<string>();
   private lastStartedAt = 0;
+  // Resumes requested while the download's cancellation was still running.
+  private pendingResume = new Set<string>();
 
   async addToQueue(track: Track, priority: number = DEFAULT_PRIORITY): Promise<void> {
     const trackId = String(track.id);
     const currentDownloads = get(downloads);
     
     const state = currentDownloads.get(trackId);
-    if (this.activeTrackIds.has(trackId) || ['resolving', 'downloading', 'tagging', 'complete'].includes(state ?? '')) {
-      console.log('Track already downloading or complete:', trackId);
+    if (this.activeTrackIds.has(trackId) || ['resolving', 'downloading', 'tagging'].includes(state ?? '')) {
+      console.log('Track already downloading:', trackId);
       return;
     }
 
@@ -119,14 +121,25 @@ class DownloadQueueManager {
         const item = queue[itemIndex];
         downloadQueue.update(q => q.filter((_, index) => index !== itemIndex));
         const previousStartedAt = this.lastStartedAt;
-        const startedAt = Date.now();
+        // Reserved now so the loop doesn't start another one at once; moved to
+        // the real start once the rate limiter has let this download through.
+        let startedAt = Date.now();
         this.lastStartedAt = startedAt;
-        this.downloadTrack(item.track, () => {
-          // A skipped track downloaded nothing, so it must not delay the next one.
-          if (this.lastStartedAt === startedAt) {
-            this.lastStartedAt = previousStartedAt;
+        this.downloadTrack(
+          item.track,
+          () => {
+            // A skipped track downloaded nothing, so it must not delay the next one.
+            if (this.lastStartedAt === startedAt) {
+              this.lastStartedAt = previousStartedAt;
+            }
+          },
+          () => {
+            if (this.lastStartedAt === startedAt) {
+              startedAt = Date.now();
+              this.lastStartedAt = startedAt;
+            }
           }
-        });
+        );
       }
     } finally {
       this.processing = false;
@@ -165,14 +178,47 @@ class DownloadQueueManager {
     );
   }
 
+  /** Drops the oldest rows beyond the cap, never one that is active, queued or paused. */
+  private trimHistory(history: DownloadItem[]): { kept: DownloadItem[]; evicted: Set<string> } {
+    const evicted = new Set<string>();
+    if (history.length <= MAX_HISTORY_ENTRIES) return { kept: history, evicted };
+    const protectedIds = new Set([
+      ...this.activeTrackIds,
+      ...get(pausedDownloads),
+      ...get(downloadQueue).map(item => String(item.track.id))
+    ]);
+    let excess = history.length - MAX_HISTORY_ENTRIES;
+    const kept: DownloadItem[] = [];
+    for (let i = history.length - 1; i >= 0; i--) {
+      const item = history[i];
+      if (excess > 0 && !protectedIds.has(item.trackId)) {
+        evicted.add(item.trackId);
+        excess--;
+      } else {
+        kept.push(item);
+      }
+    }
+    return { kept: kept.reverse(), evicted };
+  }
+
+  private forgetTracks(ids: Set<string>): void {
+    if (ids.size === 0) return;
+    downloads.update(items => new Map([...items].filter(([id]) => !ids.has(id))));
+    pausedDownloads.update(items => new Set([...items].filter(id => !ids.has(id))));
+    for (const id of ids) this.canceledDownloads.delete(id);
+  }
+
   private addToHistory(track: Track, trackId: string): void {
+    let evicted = new Set<string>();
     downloadHistory.update(history => {
       const existing = history.find(item => item.trackId === trackId);
       
       if (!existing) {
         // Newest first, so the oldest rows are dropped once the backend's
         // limit is reached; otherwise every later save would be rejected.
-        return [this.createDownloadHistoryItem(track, trackId), ...history].slice(0, MAX_HISTORY_ENTRIES);
+        const trimmed = this.trimHistory([this.createDownloadHistoryItem(track, trackId), ...history]);
+        evicted = trimmed.evicted;
+        return trimmed.kept;
       }
       
       return history.map(item =>
@@ -189,9 +235,17 @@ class DownloadQueueManager {
           : item
       );
     });
+    this.forgetTracks(evicted);
   }
 
-  private async downloadTrack(track: Track, onSkipped: () => void): Promise<void> {
+  /** Runs a resume that was asked for while the download was still being cancelled. */
+  private settleCancelled(trackId: string): void {
+    if (this.pendingResume.delete(trackId)) {
+      queueMicrotask(() => this.resumeDownload(trackId));
+    }
+  }
+
+  private async downloadTrack(track: Track, onSkipped: () => void, onStarted: () => void): Promise<void> {
     const trackId = String(track.id);
     
     if (this.isPaused(trackId)) {
@@ -212,8 +266,10 @@ class DownloadQueueManager {
         console.log('Track was paused during rate limiting, aborting:', trackId);
         didIncrement = false;
         this.decrementActiveCount(trackId);
+        this.settleCancelled(trackId);
         return;
       }
+      onStarted();
 
       const result = await invoke<DownloadResult>('download_track', { trackId });
 
@@ -226,6 +282,7 @@ class DownloadQueueManager {
         this.updateDownloadStatus(trackId, 'paused');
         didIncrement = false;
         this.decrementActiveCount(trackId);
+        this.settleCancelled(trackId);
         return;
       }
 
@@ -259,6 +316,7 @@ class DownloadQueueManager {
         console.log('Download was paused:', trackId);
         didIncrement = false;
         this.decrementActiveCount(trackId);
+        this.settleCancelled(trackId);
         return;
       }
 
@@ -303,6 +361,7 @@ class DownloadQueueManager {
     const wasActive = this.activeTrackIds.has(trackId);
     if (!wasActive && !queuedItem) return;
 
+    this.pendingResume.delete(trackId);
     pausedDownloads.update(paused => new Set(paused).add(trackId));
 
     if (queuedItem) {
@@ -330,6 +389,8 @@ class DownloadQueueManager {
 
   resumeDownload(trackId: string): void {
     if (this.activeTrackIds.has(trackId)) {
+      // Still being cancelled: resume as soon as it has stopped.
+      if (this.isPaused(trackId)) this.pendingResume.add(trackId);
       return;
     }
 
@@ -400,8 +461,24 @@ class DownloadQueueManager {
     return get(downloadQueue).length;
   }
 
-  reorderQueue(newQueue: QueuedDownload[]): void {
-    downloadQueue.set(newQueue);
+  /**
+   * Applies a drag-and-drop order, given as track IDs, to the queue as it is
+   * now: a track that started meanwhile stays gone and one queued meanwhile
+   * stays queued (after the reordered ones).
+   */
+  reorderQueue(orderedIds: string[]): void {
+    downloadQueue.update(queue => {
+      const byId = new Map(queue.map(item => [String(item.track.id), item]));
+      const ordered: QueuedDownload[] = [];
+      for (const id of orderedIds) {
+        const item = byId.get(id);
+        if (item) {
+          ordered.push(item);
+          byId.delete(id);
+        }
+      }
+      return [...ordered, ...byId.values()];
+    });
   }
 
   removeFromQueue(trackId: string): void {

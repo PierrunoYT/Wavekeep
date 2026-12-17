@@ -11,6 +11,10 @@ fn cookie_arl(arl: &str) -> Result<&str, String> {
     Ok(arl)
 }
 
+fn loved_tracks_id(value: &Value) -> Option<String> {
+    extract_string_or_u64(value).filter(|id| id != "0" && deezer_id(id).is_ok())
+}
+
 impl DeezerClient {
     pub async fn new(arl: &str) -> Result<Self, String> {
         let mut headers = HeaderMap::new();
@@ -67,7 +71,7 @@ impl DeezerClient {
             .get(API_URL)
             .send()
             .await
-            .map_err(|e: reqwest::Error| format!("Failed to get SID: {}", e))?;
+            .map_err(|e| format!("Failed to get SID: {}", e.without_url()))?;
         
         let data = self.api_call("deezer.getUserData", None).await?;
         let results = &data["results"];
@@ -131,8 +135,7 @@ impl DeezerClient {
             || offer_name.contains("kostenlos")
             || (offer_name.is_empty() && has_ads);
 
-        let loved_tracks_id = extract_string_or_u64(&results["USER"]["LOVEDTRACKS_ID"])
-            .filter(|id| !id.is_empty() && id != "0");
+        let loved_tracks_id = loved_tracks_id(&results["USER"]["LOVEDTRACKS_ID"]);
 
         self.user = Some(UserInfo {
             id: user_id,
@@ -148,7 +151,17 @@ impl DeezerClient {
 
 #[cfg(test)]
 mod tests {
-    use super::cookie_arl;
+    use super::{cookie_arl, loved_tracks_id};
+    use serde_json::json;
+
+    #[test]
+    fn malformed_loved_tracks_ids_do_not_become_playlist_requests() {
+        for invalid in [json!(null), json!(0), json!("0"), json!(-1), json!("1?x"), json!("123456789012345678901")] {
+            assert_eq!(loved_tracks_id(&invalid), None);
+        }
+        assert_eq!(loved_tracks_id(&json!(123)).as_deref(), Some("123"));
+        assert_eq!(loved_tracks_id(&json!("456")).as_deref(), Some("456"));
+    }
 
     #[test]
     fn arl_cannot_add_cookie_attributes() {

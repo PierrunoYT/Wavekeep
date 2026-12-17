@@ -82,111 +82,68 @@ async fn execute_download_track(
         return execute_youtube_download(track_id, state, app, cancel_flag).await;
     }
 
-    // Get or recreate the client
-    let (mut client, output_dir, quality, folder_structure, custom_folder_template, arl, skip_existing, speed_limit_kbps) = {
-        let lock = state.client.lock().await;
+    crate::deezer::deezer_id(track_id)?;
+    let mut client = state.client.lock().await.as_ref().cloned()
+        .ok_or("Not logged in. Please set your ARL token in Settings.")?;
+    let (output_dir, quality, folder_structure, custom_folder_template, skip_existing, speed_limit_kbps) = {
         let settings = state.settings.lock().await;
-        
-        let client = if let Some(c) = lock.as_ref() {
-            c.clone()
-        } else {
-            return Err("Not logged in. Please set your ARL token in Settings.".to_string());
-        };
-        
         (
-            client,
             settings.output_dir.clone(),
             settings.quality.clone(),
             settings.folder_structure.clone(),
             settings.custom_folder_template.clone(),
-            settings.arl.clone(),
             settings.skip_existing_files,
             settings.download_speed_limit_kbps,
         )
     };
-    
-    // If token is empty or invalid, try to refresh the client
-    if client.token.is_empty() && !arl.is_empty() {
-        match DeezerClient::new(&arl).await {
-            Ok(new_client) => {
-                client = new_client.clone();
-                install_client_if_current(state, &arl, new_client).await;
+
+    let mut retry_error = None;
+    loop {
+        if retry_error.is_some() || (client.token.is_empty() && !client.arl.is_empty()) {
+            let refresh = refresh_session(state, &client);
+            let Some(refreshed) = crate::audio::until_cancelled(refresh, &cancel_flag).await else {
+                return Ok(download::canceled(&quality, ""));
+            };
+            if cancel_flag.load(Ordering::Relaxed) {
+                return Ok(download::canceled(&quality, ""));
             }
-            Err(e) => {
-                return Err(format!("Failed to refresh session: {}", e));
+            client = refreshed.map_err(|error| match &retry_error {
+                Some(original) => format!("Session expired. Please go to Settings and log in again. Error: {original}"),
+                None => format!("Failed to refresh session: {error}"),
+            })?;
+        }
+
+        let effective_quality = if client.user.as_ref().is_some_and(|u| u.is_free_account) && quality != "MP3_128" {
+            crate::logging::info("deezer", format!("Free account: using MP3_128 instead of {}", quality));
+            "MP3_128"
+        } else {
+            quality.as_str()
+        };
+        let result = download::download_track(
+            &client,
+            track_id,
+            &output_dir,
+            effective_quality,
+            &folder_structure,
+            &custom_folder_template,
+            skip_existing,
+            &state.bandwidth,
+            speed_limit_kbps,
+            app,
+            cancel_flag.clone(),
+        )
+        .await;
+        match result {
+            Err(e) if retry_error.is_none() && crate::deezer::is_session_error(&e) => {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    return Ok(download::canceled(effective_quality, ""));
+                }
+                crate::logging::warn("deezer", format!("Session problem ({}); logging in again and retrying once", e));
+                retry_error = Some(e);
             }
+            result => return result,
         }
     }
-
-    let mut effective_quality = quality.clone();
-    if client
-        .user
-        .as_ref()
-        .map(|u| u.is_free_account)
-        .unwrap_or(false)
-        && quality != "MP3_128"
-    {
-        effective_quality = "MP3_128".to_string();
-        crate::logging::info("deezer", format!("Free account: using MP3_128 instead of {}", quality));
-    }
-
-    let mut result = download::download_track(
-        &client,
-        track_id,
-        &output_dir,
-        &effective_quality,
-        &folder_structure,
-        &custom_folder_template,
-        skip_existing,
-        &state.bandwidth,
-        speed_limit_kbps,
-        app,
-        cancel_flag.clone(),
-    )
-    .await;
-    
-    // If we get a CSRF error, try to refresh the client and retry once
-    if let Err(ref e) = result {
-        if !cancel_flag.load(Ordering::Relaxed) && (e.contains("CSRF") || e.contains("token")) {
-            crate::logging::warn("deezer", format!("Session problem ({}); logging in again and retrying once", e));
-            match DeezerClient::new(&arl).await {
-                Ok(new_client) => {
-                    client = new_client.clone();
-                    install_client_if_current(state, &arl, new_client).await;
-                    let mut retry_quality = quality.clone();
-                    if client
-                        .user
-                        .as_ref()
-                        .map(|u| u.is_free_account)
-                        .unwrap_or(false)
-                        && quality != "MP3_128"
-                    {
-                        retry_quality = "MP3_128".to_string();
-                    }
-
-                    result = download::download_track(
-                        &client,
-                        track_id,
-                        &output_dir,
-                        &retry_quality,
-                        &folder_structure,
-                        &custom_folder_template,
-                        skip_existing,
-                        &state.bandwidth,
-                        speed_limit_kbps,
-                        app,
-                        cancel_flag.clone(),
-                    )
-                    .await;
-                }
-                Err(_) => {
-                    return Err(format!("Session expired. Please go to Settings and log in again. Error: {}", e));
-                }
-            }
-        }
-    }
-
-    result
 }
 
 async fn execute_spotify_download(
@@ -307,12 +264,21 @@ async fn execute_youtube_download(
     .await
 }
 
-pub(super) async fn install_client_if_current(state: &AppState, refreshed_arl: &str, client: DeezerClient) {
-    let _settings_io = state.settings_io.lock().await;
-    let arl_is_current = state.settings.lock().await.arl == refreshed_arl;
-    if arl_is_current {
-        *state.client.lock().await = Some(client);
+/// A retry belongs to the client that started the request, even if a new
+/// login finishes while the request or its refresh is in flight.
+pub(super) async fn refresh_session(state: &AppState, original: &DeezerClient) -> Result<DeezerClient, String> {
+    let refreshed = DeezerClient::new(&original.arl).await?;
+    if refreshed.user.as_ref().map(|u| u.id) != original.user.as_ref().map(|u| u.id) {
+        return Err("Deezer returned a different account while refreshing the session".into());
     }
+    let _settings_io = state.settings_io.lock().await;
+    if state.settings.lock().await.arl == original.arl {
+        let mut current = state.client.lock().await;
+        if current.as_ref().is_some_and(|c| c.arl == original.arl && c.token == original.token) {
+            *current = Some(refreshed.clone());
+        }
+    }
+    Ok(refreshed)
 }
 
 #[tauri::command]

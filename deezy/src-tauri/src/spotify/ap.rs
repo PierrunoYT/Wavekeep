@@ -200,27 +200,30 @@ pub async fn load_tracks(
     session: &Session,
     uris: Vec<SpotifyUri>,
 ) -> Result<Vec<SpotifyTrack>, String> {
-    let results: Vec<Result<SpotifyTrack, String>> = stream::iter(uris)
+    let results = stream::iter(uris)
         .map(|uri| async move { load_track(session, &uri).await })
-        .buffered(METADATA_CONCURRENCY)
-        .collect()
-        .await;
+        .buffered(METADATA_CONCURRENCY);
+    collect_metadata(results).await
+}
 
-    let mut tracks = Vec::new();
+async fn collect_metadata<T>(
+    results: impl futures::Stream<Item = Result<T, String>>,
+) -> Result<Vec<T>, String> {
+    futures::pin_mut!(results);
+    let mut items = Vec::new();
     let mut first_error = None;
-    for result in results {
+    while let Some(result) = results.next().await {
         match result {
-            Ok(track) => tracks.push(track),
+            Ok(item) => items.push(item),
             Err(error) => {
-                crate::logging::warn("spotify", format!("Skipped a track: {}", error));
+                crate::logging::warn("spotify", format!("Skipped metadata: {error}"));
                 first_error.get_or_insert(error);
             }
         }
     }
-
-    match (tracks.is_empty(), first_error) {
+    match (items.is_empty(), first_error) {
         (true, Some(error)) => Err(error),
-        _ => Ok(tracks),
+        _ => Ok(items),
     }
 }
 
@@ -272,22 +275,23 @@ pub async fn artist_albums(
         }
     }
 
-    Ok(albums_from_uris(session, uris).await)
+    albums_from_uris(session, uris).await
 }
 
-/// Album metadata for many URIs, with the same bounded concurrency as tracks.
-pub async fn albums_from_uris(session: &Session, uris: Vec<SpotifyUri>) -> Vec<SpotifyAlbum> {
-    stream::iter(uris)
+/// A total failure must reach the artist's Web API fallback, unlike an empty discography.
+pub async fn albums_from_uris(
+    session: &Session,
+    uris: Vec<SpotifyUri>,
+) -> Result<Vec<SpotifyAlbum>, String> {
+    let results = stream::iter(uris)
         .map(|album_uri| async move {
             Album::get(session, &album_uri)
                 .await
-                .ok()
                 .map(|album| album_from_metadata(&album))
+                .map_err(|e| format!("Spotify album metadata failed: {e}"))
         })
-        .buffered(METADATA_CONCURRENCY)
-        .filter_map(|album| async move { album })
-        .collect()
-        .await
+        .buffered(METADATA_CONCURRENCY);
+    collect_metadata(results).await
 }
 
 pub async fn artists_from_uris(session: &Session, uris: Vec<SpotifyUri>) -> Vec<SpotifyArtist> {
@@ -352,8 +356,8 @@ pub async fn liked_tracks(session: &Session, username: &str) -> Result<Vec<Spoti
     load_tracks(session, uris).await
 }
 
-/// Spotify's own limit for Liked Songs; a safety stop, not a truncation point.
-const MAX_CONTEXT_TRACKS: usize = 10_000;
+/// Bound memory even for a single oversized page; never return a partial library.
+const MAX_CONTEXT_TRACKS: usize = 100_000;
 
 /// Follow-up page requests for one context.
 const MAX_CONTEXT_PAGES: usize = 200;
@@ -436,6 +440,9 @@ where
             let empty = page.tracks.is_empty();
             for uri in page.tracks {
                 if seen_tracks.insert(uri.clone()) {
+                    if tracks.len() == MAX_CONTEXT_TRACKS {
+                        return Err(format!("Spotify Liked Songs exceeds the {MAX_CONTEXT_TRACKS} track limit"));
+                    }
                     tracks.push(uri);
                 }
             }
@@ -448,10 +455,6 @@ where
             if let Some(url) = page.next_page_url {
                 queue.push_back(url);
             }
-        }
-        if tracks.len() >= MAX_CONTEXT_TRACKS {
-            tracks.truncate(MAX_CONTEXT_TRACKS);
-            break;
         }
         let Some(url) = queue.pop_front() else { break };
         if !is_page_url(&url) {
@@ -485,6 +488,30 @@ mod context_tests {
             page_url: None,
             next_page_url: next.map(str::to_string),
         }
+    }
+
+    #[tokio::test]
+    async fn metadata_distinguishes_empty_partial_and_total_failure() {
+        let failed = Err::<u8, _>("unavailable".to_string());
+        let all_failed = stream::iter([failed.clone(), failed.clone()]);
+        assert_eq!(collect_metadata(all_failed).await.unwrap_err(), "unavailable");
+        let partial = stream::iter([Ok(1), failed, Ok(3)]);
+        assert_eq!(collect_metadata(partial).await.unwrap(), [1, 3]);
+        assert!(collect_metadata::<u8>(stream::empty()).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn liked_songs_follows_pages_after_ten_thousand_and_reports_overflow() {
+        let many = |count| PageInfo {
+            tracks: (0..count).map(|i| format!("spotify:track:{i}")).collect(),
+            next_page_url: Some("hm://c/more".into()),
+            ..PageInfo::default()
+        };
+        let more = |_| async { Ok(vec![page(&["spotify:track:last"], None)]) };
+        let result = collect_context_tracks(vec![many(10_000)], more).await.unwrap();
+        assert_eq!(result[10_000], "spotify:track:last");
+        let err = collect_context_tracks(vec![many(MAX_CONTEXT_TRACKS)], more).await.unwrap_err();
+        assert!(err.contains("track limit"));
     }
 
     #[test]

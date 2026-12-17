@@ -87,6 +87,15 @@ test('SoundCloud needs no login, leaves the library tabs and lists an artist\'s 
   assert.equal(calls.at(-1).args.albumId, 'user:2976616');
 });
 
+test('Downloads distinguishes the Spotify MP3 fallback from AAC', () => {
+  const { formatQualityLabel } = loadModule('../src/lib/components/DownloadsView.svelte', {
+    '@tauri-apps/api/core': {}, '$lib/stores': {}, '$lib/downloadQueue': {},
+    './QueueView.svelte': {}, './ExportHistoryModal.svelte': {}, 'svelte-i18n': {}
+  }, { $props: () => ({}), $state: value => value, $effect() {} }, 'export { formatQualityLabel };');
+  assert.equal(formatQualityLabel('SPOTIFY_256'), 'Spotify MP3 256 kbps');
+  assert.equal(formatQualityLabel('SPOTIFY_AAC'), 'Spotify AAC');
+});
+
 function themeSetup() {
   const colors = new Map();
   const classes = new Set();
@@ -94,7 +103,7 @@ function themeSetup() {
   const { applyTheme } = loadModule('../src/routes/+layout.svelte', {
     '../app.css': {}, svelte: { onMount() {}, onDestroy() {} },
     '@tauri-apps/api/core': { invoke: async command => command === 'get_settings' ? { custom_theme: 'custom' } : pending.promise },
-    '@tauri-apps/api/event': {}, '$lib/stores': { DEFAULT_THEME: 'dark' }, '$lib/i18n': {}, 'svelte-i18n': {},
+    '@tauri-apps/api/event': {}, 'svelte/store': {}, '$lib/stores': { DEFAULT_THEME: 'dark' }, '$lib/i18n': {}, 'svelte-i18n': {},
     '$lib/tray': {}, '$lib/downloadQueue': {}, '$lib/downloadHistory': {}, '$lib/notifications': {},
     '$lib/logger': {}, '$lib/themeColors': loadModule('../src/lib/themeColors.ts', {})
   }, {

@@ -243,12 +243,8 @@
       }
 
       if (!user) {
-        // A Spotify-only setup is valid; there is simply no Deezer session.
-        if ($spotifyConnected) {
-          showStatus($_('settings.status.saved'), 'success');
-          return;
-        }
-        showStatus($_('settings.status.arlRequired'), 'error');
+        // No Deezer session is valid: Spotify, SoundCloud and YouTube need none.
+        showStatus($_('settings.status.saved'), 'success');
         return;
       }
 
@@ -265,7 +261,8 @@
       showStatus($_('settings.status.loginSuccess'), 'success');
 
       if (onLoginSuccess) {
-        setTimeout(() => onLoginSuccess(), 1000);
+        clearTimeout(loginSuccessTimer);
+        loginSuccessTimer = setTimeout(() => onLoginSuccess(), 1000);
       }
     } catch (err) {
       showStatus($_('settings.status.loginFailed', { values: { error: String(err) } }), 'error');
@@ -300,19 +297,21 @@
     }
   }
 
-  async function disconnectSpotify(): Promise<void> {
+  async function disconnectSpotify(clientIdChanged = false): Promise<void> {
     spotifyBusy = true;
     try {
       await invoke('spotify_logout');
-      spotifyConnected.set(false);
-      spotifyUserName.set(null);
-      showStatus($_('settings.spotify.disconnectedStatus'), 'info');
+      if (clientIdChanged) showStatus($_('settings.spotify.clientIdSaved'), 'success');
+      else showStatus($_('settings.spotify.disconnectedStatus'), 'info');
     } catch (err) {
       showStatus(
         $_('settings.spotify.disconnectFailed', { values: { error: String(err) } }),
         'error'
       );
     } finally {
+      // The backend ends the active session before clearing saved credentials.
+      spotifyConnected.set(false);
+      spotifyUserName.set(null);
       spotifyBusy = false;
     }
   }
@@ -338,13 +337,10 @@
       await updateSetting('spotify_client_id', value);
       savedSpotifyClientId = value;
       spotifyClientId = value;
-      // Tokens are bound to the client ID that issued them.
-      if ($spotifyConnected) {
-        await invoke('spotify_logout');
-        spotifyConnected.set(false);
-        spotifyUserName.set(null);
-      }
-      showStatus($_('settings.spotify.clientIdSaved'), 'success');
+      // Tokens are bound to the client ID that issued them. Log out even when
+      // the store says "disconnected": the startup restore may still be
+      // running, and the backend makes the logout wait for it.
+      await disconnectSpotify(true);
     } catch (err) {
       console.error('Failed to save Spotify client ID:', err);
       showStatus(
@@ -406,11 +402,17 @@
     }
   }
 
+  /** A switch that could not be saved goes back, so the screen shows what is stored. */
+  function saveFailed(err: unknown): void {
+    showStatus($_('settings.status.saveFailed', { values: { error: String(err) } }), 'error');
+  }
+
   async function saveSearchHistory(): Promise<void> {
     try {
       await updateSetting('enable_search_history', enableSearchHistory);
     } catch (err) {
-      console.error('Failed to save search history setting:', err);
+      enableSearchHistory = !enableSearchHistory;
+      saveFailed(err);
     }
   }
 
@@ -418,7 +420,8 @@
     try {
       await updateSetting('log_track_details', logTrackDetails);
     } catch (err) {
-      console.error('Failed to save log detail setting:', err);
+      logTrackDetails = !logTrackDetails;
+      saveFailed(err);
     }
   }
 
@@ -426,7 +429,8 @@
     try {
       await updateSetting('close_to_tray', closeToTray);
     } catch (err) {
-      console.error('Failed to save close to tray setting:', err);
+      closeToTray = !closeToTray;
+      saveFailed(err);
     }
   }
 
@@ -434,7 +438,8 @@
     try {
       await updateSetting('skip_existing_files', skipExistingFiles);
     } catch (err) {
-      console.error('Failed to save skip existing files setting:', err);
+      skipExistingFiles = !skipExistingFiles;
+      saveFailed(err);
     }
   }
 
@@ -480,8 +485,7 @@
     try {
       await invoke('clear_search_history');
       searchHistory.set([]);
-      showStatus($_('settings.status.historyCleared'), 'success');
-      setTimeout(() => statusMsg = '', 3000);
+      showStatus($_('settings.status.historyCleared'), 'success', 3000);
     } catch (err) {
       showStatus($_('settings.status.clearHistoryFailed', { values: { error: String(err) } }), 'error');
     }
@@ -499,9 +503,15 @@
     }
   }
   
-  function showStatus(msg: string, type: 'success' | 'error' | 'info'): void {
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let loginSuccessTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function showStatus(msg: string, type: 'success' | 'error' | 'info', clearAfterMs?: number): void {
+    // An older message's timer must not clear a newer message.
+    clearTimeout(statusTimer);
     statusMsg = msg;
     statusType = type;
+    if (clearAfterMs) statusTimer = setTimeout(() => (statusMsg = ''), clearAfterMs);
   }
 </script>
 
@@ -601,7 +611,7 @@
           <span class="form-hint spotify-account">
             {$_('settings.spotify.connectedAs', { values: { name: $spotifyUserName ?? 'Spotify' } })}
           </span>
-          <button class="btn-secondary" onclick={disconnectSpotify} disabled={spotifyBusy}>
+          <button class="btn-secondary" onclick={() => disconnectSpotify()} disabled={spotifyBusy}>
             {$_('settings.spotify.disconnect')}
           </button>
         {:else}

@@ -1,4 +1,10 @@
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import { get } from 'svelte/store';
+import { _ } from 'svelte-i18n';
+
+function t(key: string, values?: Record<string, string | number>): string {
+  return get(_)(key, values ? { values } : undefined);
+}
 
 interface PendingNotification {
   title: string;
@@ -71,8 +77,8 @@ class NotificationManager {
       } else {
         const count = this.pendingNotifications.length;
         await this.sendNotificationInternal(
-          'Downloads Complete',
-          `${count} tracks have finished downloading`,
+          t('notifications.batchComplete'),
+          t('notifications.batchCompleteBody', { count }),
           generation
         );
       }
@@ -129,7 +135,7 @@ class NotificationManager {
   async notifyDownloadComplete(title: string, artist: string): Promise<void> {
     if (!this.notificationsEnabled) return;
 
-    const notificationTitle = 'Download Complete';
+    const notificationTitle = t('notifications.downloadComplete');
     const notificationBody = `${title} - ${artist}`;
 
     await this.sendOrQueue(notificationTitle, notificationBody);
@@ -138,7 +144,7 @@ class NotificationManager {
   async notifyDownloadError(title: string, artist: string, error: string): Promise<void> {
     if (!this.notificationsEnabled) return;
 
-    const notificationTitle = 'Download Failed';
+    const notificationTitle = t('notifications.downloadFailed');
     const truncatedError = error.length > 100 ? `${error.substring(0, 100)}...` : error;
     const notificationBody = `${title} - ${artist}\n${truncatedError}`;
 
@@ -148,9 +154,8 @@ class NotificationManager {
   async notifyBatchComplete(count: number): Promise<void> {
     if (!this.notificationsEnabled || count <= 0) return;
 
-    const notificationTitle = 'Downloads Complete';
-    const plural = count > 1 ? 's' : '';
-    const notificationBody = `${count} track${plural} finished downloading`;
+    const notificationTitle = t('notifications.batchComplete');
+    const notificationBody = t('notifications.batchCompleteBody', { count });
 
     await this.sendOrQueue(notificationTitle, notificationBody);
   }

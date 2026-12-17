@@ -245,6 +245,7 @@
       "customFolderTemplateRequired": "Se requiere la plantilla de carpeta personalizada.",
       "historyCleared": "¡Historial de búsqueda limpiado exitosamente!",
       "clearHistoryFailed": "No se pudo limpiar el historial de búsqueda: {error}",
+      "saveFailed": "No se pudo guardar el ajuste: {error}",
       "saved": "Ajustes guardados."
     },
     "skipExisting": {
@@ -352,7 +353,76 @@
   "time": {
     "duration": "{minutes}:{seconds}"
   },
+  "shortcuts": {
+    "title": "Atajos de teclado",
+    "close": "Cerrar diálogo",
+    "keysLabel": "Atajo de teclado: {keys}",
+    "categories": { "navigation": "Navegación", "search": "Búsqueda y acciones", "general": "General" },
+    "items": {
+      "viewSearch": "Ir a Búsqueda",
+      "viewDownloads": "Ir a Descargas",
+      "viewSettings": "Ir a Ajustes",
+      "openSettings": "Abrir Ajustes",
+      "help": "Mostrar atajos de teclado",
+      "playPause": "Reproducir/Pausar la vista previa",
+      "minimizeToTray": "Minimizar a la bandeja del sistema",
+      "focusSearch": "Enfocar el campo de búsqueda",
+      "clearSearch": "Limpiar búsqueda / Volver"
+    }
+  },
+  "warnings": {
+    "tagsNotWritten": "Aviso: no se escribieron las etiquetas - {error}"
+  },
+  "themeManager": {
+    "title": "Temas personalizados",
+    "import": "Importar tema",
+    "exportCurrent": "Exportar el actual",
+    "addExamples": "Añadir ejemplos",
+    "empty": "Aún no hay temas personalizados",
+    "emptyHint": "Importa un archivo de tema o crea temas de ejemplo para empezar",
+    "customTheme": "Tema personalizado",
+    "by": "por {author}",
+    "palette": "Paleta de colores del tema",
+    "active": "Activo",
+    "apply": "Aplicar",
+    "activeAria": "Tema activo actualmente",
+    "applyAria": "Aplicar el tema {name}",
+    "deleteAria": "Eliminar el tema {name}",
+    "deleteTitle": "Eliminar tema",
+    "reset": "Restablecer el tema predeterminado",
+    "closeExport": "Cerrar el diálogo de exportación",
+    "exportTitle": "Exportar el tema actual",
+    "nameLabel": "Nombre del tema *",
+    "namePlaceholder": "Mi tema genial",
+    "author": "Autor",
+    "authorPlaceholder": "Tu nombre",
+    "description": "Descripción",
+    "descriptionPlaceholder": "Una breve descripción de tu tema",
+    "asLight": "Exportar como tema claro",
+    "asLightHint": "Marca esta opción para exportar los colores del tema claro predeterminado en lugar de los del oscuro.",
+    "cancel": "Cancelar",
+    "exporting": "Exportando...",
+    "export": "Exportar tema",
+    "status": {
+      "applied": "Tema \"{name}\" aplicado correctamente",
+      "applyFailed": "No se pudo aplicar el tema: {error}",
+      "resetDone": "Se restableció el tema oscuro predeterminado",
+      "resetFailed": "No se pudo restablecer el tema: {error}",
+      "deleteConfirm": "¿Seguro que quieres eliminar el tema \"{name}\"?",
+      "deleted": "Tema \"{name}\" eliminado",
+      "deleteFailed": "No se pudo eliminar el tema: {error}",
+      "imported": "Tema \"{name}\" importado correctamente",
+      "importFailed": "No se pudo importar el tema: {error}",
+      "nameRequired": "Introduce un nombre para el tema",
+      "exported": "Tema \"{name}\" exportado correctamente",
+      "exportFailed": "No se pudo exportar el tema: {error}",
+      "examplesAdded": "Temas de ejemplo añadidos correctamente",
+      "examplesFailed": "No se pudieron crear los temas de ejemplo: {error}"
+    }
+  },
   "notifications": {
+    "batchComplete": "Descargas completadas",
+    "batchCompleteBody": "{count, plural, one {# canción ha terminado} other {# canciones han terminado}} de descargarse",
     "downloadComplete": "Descarga Completa",
     "downloadCompleteBody": "{title} se ha descargado exitosamente.",
     "downloadFailed": "Descarga Fallida",
@@ -472,6 +542,8 @@
     }
   },
   "tray": {
+    "tooltipActive": "{count, plural, one {# descarga} other {# descargas}} en curso",
+    "tooltipPaused": "{count, plural, one {# descarga} other {# descargas}} en pausa",
     "showHide": "Mostrar/Ocultar",
     "idle": "No hay descargas activas",
     "active": "Descargas en curso…",

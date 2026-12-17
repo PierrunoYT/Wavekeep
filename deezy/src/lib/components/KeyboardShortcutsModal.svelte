@@ -1,6 +1,7 @@
 <script lang="ts">
   import { keyboardShortcuts, KeyboardShortcutsManager } from '$lib/keyboardShortcuts';
   import { onMount } from 'svelte';
+  import { _ } from 'svelte-i18n';
   
   interface Props {
     show: boolean;
@@ -37,12 +38,6 @@
     }
   }
   
-  const categoryTitles: Record<string, string> = {
-    navigation: 'Navigation',
-    search: 'Search & Actions',
-    general: 'General'
-  };
-
   const categoryOrder = ['navigation', 'search', 'general'];
 
   function getOrderedCategories(): [string, any[]][] {
@@ -65,8 +60,8 @@
   >
     <div class="modal">
       <div class="modal-header">
-        <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
-        <button class="close-btn" onclick={onClose} aria-label="Close dialog">
+        <h2 id="shortcuts-title">{$_('shortcuts.title')}</h2>
+        <button class="close-btn" onclick={onClose} aria-label={$_('shortcuts.close')}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"/>
             <line x1="6" y1="6" x2="18" y2="18"/>
@@ -77,12 +72,12 @@
       <div class="modal-content">
         {#each getOrderedCategories() as [category, items] (category)}
           <section class="shortcut-category" aria-labelledby="category-{category}">
-            <h3 id="category-{category}">{categoryTitles[category]}</h3>
+            <h3 id="category-{category}">{$_(`shortcuts.categories.${category}`)}</h3>
             <div class="shortcut-list" role="list">
               {#each items as shortcut (shortcut.key + shortcut.description)}
                 <div class="shortcut-item" role="listitem">
-                  <span class="shortcut-description">{shortcut.description}</span>
-                  <kbd class="shortcut-keys" aria-label="Keyboard shortcut: {KeyboardShortcutsManager.formatShortcut(shortcut)}">
+                  <span class="shortcut-description">{$_(shortcut.description)}</span>
+                  <kbd class="shortcut-keys" aria-label={$_('shortcuts.keysLabel', { values: { keys: KeyboardShortcutsManager.formatShortcut(shortcut) } })}>
                     {KeyboardShortcutsManager.formatShortcut(shortcut)}
                   </kbd>
                 </div>

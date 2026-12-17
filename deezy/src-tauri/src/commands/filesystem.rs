@@ -158,7 +158,7 @@ pub async fn parse_deezer_url(url: String) -> Result<Value, String> {
         _ => return Err("Invalid Deezer URL format".to_string()),
     };
 
-    if !id.chars().all(|c| c.is_ascii_digit()) {
+    if id.is_empty() || id.len() > 20 || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Invalid Deezer URL: expected numeric identifier".to_string());
     }
 
@@ -174,7 +174,7 @@ fn is_supported_spotify_kind(segment: &str) -> bool {
 }
 
 fn is_spotify_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
+    id.len() == 22 && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 fn is_supported_deezer_kind(segment: &str) -> bool {

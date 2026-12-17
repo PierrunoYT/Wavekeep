@@ -245,6 +245,7 @@
             "customFolderTemplateRequired": "Il modello cartella personalizzato è obbligatorio.",
             "historyCleared": "Cronologia ricerche cancellata con successo!",
             "clearHistoryFailed": "Impossibile cancellare la cronologia ricerche: {error}",
+            "saveFailed": "Impossibile salvare l'impostazione: {error}",
             "saved": "Impostazioni salvate."
         },
         "skipExisting": {
@@ -326,7 +327,76 @@
     "time": {
         "duration": "{minutes}:{seconds}"
     },
+    "shortcuts": {
+        "title": "Scorciatoie da tastiera",
+        "close": "Chiudi finestra",
+        "keysLabel": "Scorciatoia da tastiera: {keys}",
+        "categories": { "navigation": "Navigazione", "search": "Ricerca e azioni", "general": "Generale" },
+        "items": {
+            "viewSearch": "Vai alla Ricerca",
+            "viewDownloads": "Vai ai Download",
+            "viewSettings": "Vai alle Impostazioni",
+            "openSettings": "Apri le Impostazioni",
+            "help": "Mostra le scorciatoie da tastiera",
+            "playPause": "Riproduci/Pausa anteprima audio",
+            "minimizeToTray": "Riduci nell'area di notifica",
+            "focusSearch": "Seleziona il campo di ricerca",
+            "clearSearch": "Cancella ricerca / Indietro"
+        }
+    },
+    "warnings": {
+        "tagsNotWritten": "Attenzione: tag non scritti - {error}"
+    },
+    "themeManager": {
+        "title": "Temi personalizzati",
+        "import": "Importa tema",
+        "exportCurrent": "Esporta quello attuale",
+        "addExamples": "Aggiungi esempi",
+        "empty": "Ancora nessun tema personalizzato",
+        "emptyHint": "Importa un file di tema o crea temi di esempio per iniziare",
+        "customTheme": "Tema personalizzato",
+        "by": "di {author}",
+        "palette": "Tavolozza dei colori del tema",
+        "active": "Attivo",
+        "apply": "Applica",
+        "activeAria": "Tema attualmente attivo",
+        "applyAria": "Applica il tema {name}",
+        "deleteAria": "Elimina il tema {name}",
+        "deleteTitle": "Elimina tema",
+        "reset": "Ripristina il tema predefinito",
+        "closeExport": "Chiudi la finestra di esportazione del tema",
+        "exportTitle": "Esporta il tema attuale",
+        "nameLabel": "Nome del tema *",
+        "namePlaceholder": "Il mio tema fantastico",
+        "author": "Autore",
+        "authorPlaceholder": "Il tuo nome",
+        "description": "Descrizione",
+        "descriptionPlaceholder": "Una breve descrizione del tuo tema",
+        "asLight": "Esporta come tema chiaro",
+        "asLightHint": "Seleziona questa opzione per esportare i colori del tema chiaro predefinito invece di quelli del tema scuro.",
+        "cancel": "Annulla",
+        "exporting": "Esportazione...",
+        "export": "Esporta tema",
+        "status": {
+            "applied": "Tema \"{name}\" applicato",
+            "applyFailed": "Impossibile applicare il tema: {error}",
+            "resetDone": "Ripristinato il tema scuro predefinito",
+            "resetFailed": "Impossibile ripristinare il tema: {error}",
+            "deleteConfirm": "Eliminare davvero il tema \"{name}\"?",
+            "deleted": "Tema \"{name}\" eliminato",
+            "deleteFailed": "Impossibile eliminare il tema: {error}",
+            "imported": "Tema \"{name}\" importato",
+            "importFailed": "Impossibile importare il tema: {error}",
+            "nameRequired": "Inserisci un nome per il tema",
+            "exported": "Tema \"{name}\" esportato",
+            "exportFailed": "Impossibile esportare il tema: {error}",
+            "examplesAdded": "Temi di esempio aggiunti",
+            "examplesFailed": "Impossibile creare i temi di esempio: {error}"
+        }
+    },
     "notifications": {
+        "batchComplete": "Download completati",
+        "batchCompleteBody": "{count, plural, one {# brano ha terminato} other {# brani hanno terminato}} il download",
         "downloadComplete": "Download Completato",
         "downloadCompleteBody": "{title} è stato scaricato con successo.",
         "downloadFailed": "Download Fallito",
@@ -472,6 +542,8 @@
         }
     },
     "tray": {
+        "tooltipActive": "{count, plural, one {# download} other {# download}} in corso",
+        "tooltipPaused": "{count, plural, one {# download} other {# download}} in pausa",
         "showHide": "Mostra/Nascondi",
         "idle": "Nessun download attivo",
         "active": "Download in corso…",

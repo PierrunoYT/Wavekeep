@@ -250,20 +250,24 @@ async fn get_json(http: &reqwest::Client, url: Url) -> Result<Value, Failure> {
 async fn collect_pages(path: &str, params: &[(&str, &str)], max_items: usize) -> Result<Vec<Value>, String> {
     let mut items = Vec::new();
     let mut page = api_get(path, params).await?;
-    for _ in 0..MAX_PAGES {
-        if let Some(collection) = page["collection"].as_array() {
-            items.extend(collection.iter().cloned());
-        }
-        if items.len() >= max_items {
-            items.truncate(max_items);
-            break;
-        }
-        let Some(next) = page["next_href"].as_str().and_then(next_page_url) else {
+    for number in 1..=MAX_PAGES {
+        let Some(next) = append_page(page, number, &mut items, max_items) else {
             break;
         };
         page = api_url(next).await?;
     }
     Ok(items)
+}
+
+/// Keep the final allowed page, but never request a page we cannot use.
+fn append_page(mut page: Value, number: usize, items: &mut Vec<Value>, max_items: usize) -> Option<Url> {
+    if let Some(collection) = page.get_mut("collection").and_then(Value::as_array_mut) {
+        items.extend(collection.drain(..).take(max_items - items.len()));
+    }
+    if number >= MAX_PAGES || items.len() >= max_items {
+        return None;
+    }
+    page["next_href"].as_str().and_then(next_page_url)
 }
 
 /// A `next_href` on `api-v2`, without any `client_id` it carried (ours is
@@ -428,37 +432,60 @@ pub async fn track(id: &str) -> Result<(SoundcloudTrack, Value), String> {
     Ok((track, value))
 }
 
+#[derive(Default)]
+struct SetTrack {
+    occurrences: usize,
+    track: Option<SoundcloudTrack>,
+}
+
+/// A stub and a full listing can refer to the same track in either order.
+fn index_set(entries: &[Value]) -> HashMap<u64, SetTrack> {
+    let mut tracks = HashMap::<u64, SetTrack>::new();
+    for entry in entries {
+        if let Some(id) = entry["id"].as_u64() {
+            let slot = tracks.entry(id).or_default();
+            slot.occurrences += 1;
+            if slot.track.is_none() {
+                slot.track = track_from(entry);
+            }
+        }
+    }
+    tracks
+}
+
+fn ordered_tracks(entries: &[Value], mut tracks: HashMap<u64, SetTrack>) -> Vec<SoundcloudTrack> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let slot = tracks.get_mut(&entry["id"].as_u64()?)?;
+            slot.occurrences -= 1;
+            // Move the last occurrence, cloning only actual repeats.
+            if slot.occurrences == 0 { slot.track.take() } else { slot.track.clone() }
+        })
+        .collect()
+}
+
 /// Tracks of an album or playlist, in order. A set lists only its first few
 /// tracks in full; the rest are fetched by ID, and tracks SoundCloud no longer
 /// returns (removed or private) are left out.
 pub async fn set_tracks(id: &str) -> Result<Vec<SoundcloudTrack>, String> {
     let id = validate_id(id, "playlist")?;
     let set = api_get(&format!("/playlists/{}", id), &[]).await?;
-    let entries = set["tracks"].as_array().cloned().unwrap_or_default();
-    let mut full: HashMap<u64, SoundcloudTrack> = HashMap::new();
-    let mut missing = Vec::new();
-    for entry in &entries {
-        match (entry["id"].as_u64(), track_from(entry)) {
-            (Some(track_id), Some(track)) => {
-                full.insert(track_id, track);
-            }
-            (Some(track_id), None) => missing.push(track_id),
-            _ => {}
-        }
-    }
+    let entries = set["tracks"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut indexed = index_set(entries);
+    let missing: Vec<u64> = indexed.iter().filter_map(|(&id, slot)| slot.track.is_none().then_some(id)).collect();
     for batch in missing.chunks(TRACK_BATCH) {
         let ids = batch.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         let found = api_get("/tracks", &[("ids", ids.as_str())]).await?;
         for value in found.as_array().into_iter().flatten() {
-            if let (Some(track_id), Some(track)) = (value["id"].as_u64(), track_from(value)) {
-                full.insert(track_id, track);
+            if let Some(slot) = value["id"].as_u64().and_then(|id| indexed.get_mut(&id)) {
+                if slot.track.is_none() {
+                    slot.track = track_from(value);
+                }
             }
         }
     }
-    let tracks: Vec<SoundcloudTrack> = entries
-        .iter()
-        .filter_map(|entry| full.remove(&entry["id"].as_u64()?))
-        .collect();
+    let tracks = ordered_tracks(entries, indexed);
     if tracks.is_empty() && !entries.is_empty() {
         return Err("SoundCloud returned none of this set's tracks".to_string());
     }
@@ -555,6 +582,31 @@ mod tests {
     #[test]
     fn set_stubs_are_not_tracks() {
         assert!(track_from(&json!({ "id": 5, "kind": "track" })).is_none());
+    }
+
+    #[test]
+    fn repeated_set_tracks_keep_their_positions_even_when_one_is_a_stub() {
+        let entries = [
+            json!({ "id": 7 }),
+            json!({ "id": 3, "title": "Other" }),
+            json!({ "id": 9 }), // no longer available
+            json!({ "id": 7, "title": "Reprise" }),
+            json!({ "id": 3 }),
+        ];
+        let tracks = ordered_tracks(&entries, index_set(&entries));
+        let titles: Vec<_> = tracks.iter().map(|track| track.title.as_str()).collect();
+        assert_eq!(titles, ["Reprise", "Other", "Reprise", "Other"]);
+    }
+
+    #[test]
+    fn keeps_the_last_allowed_page_without_following_its_link() {
+        let page = || json!({ "collection": [1, 2], "next_href": "https://api-v2.soundcloud.com/users/1/tracks?offset=50" });
+        let mut items = Vec::new();
+        assert!(append_page(page(), MAX_PAGES - 1, &mut items, 10).is_some());
+        assert!(append_page(page(), MAX_PAGES, &mut items, 10).is_none());
+        assert_eq!(items, [1, 2, 1, 2]);
+        assert!(append_page(page(), 1, &mut items, 5).is_none());
+        assert_eq!(items, [1, 2, 1, 2, 1]);
     }
 
     #[test]

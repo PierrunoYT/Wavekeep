@@ -135,6 +135,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancellation_interrupts_a_stalled_request() {
+        let flag = AtomicBool::new(false);
+        let stalled = async {
+            flag.store(true, Ordering::Relaxed);
+            std::future::pending::<()>().await
+        };
+        let result = tokio::time::timeout(Duration::from_secs(1), until_cancelled(stalled, &flag)).await;
+        assert_eq!(result.unwrap(), None);
+    }
+    #[tokio::test]
     async fn reads_bodies_up_to_the_cap_whatever_the_status() {
         let body = read_capped(response("{\"error\":\"slow down\"}"), 64, "Test response")
             .await

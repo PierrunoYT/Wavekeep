@@ -3,6 +3,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { get } from 'svelte/store';
   import {
     loggedIn,
     spotifyConnected,
@@ -215,6 +216,10 @@
         await invoke('save_download_history', { history: toSave });
       } catch (err) {
         console.error('Failed to save download history:', err);
+        // Keep it for the next change, unless a newer snapshot already came in.
+        // Stop here: retrying at once would fail the same way in a loop.
+        pendingHistory ??= history;
+        break;
       }
     }
   }
@@ -263,7 +268,10 @@
 
   function handleDownloadProgress(event: DownloadProgressEvent): void {
     const { track_id, title, percent, status } = event;
-    
+
+    // A late event of a download that was just paused must not undo the pause.
+    if (get(pausedDownloads).has(track_id)) return;
+
     downloads.update(d => new Map(d).set(track_id, status));
 
     downloadHistory.update(history => {
@@ -300,13 +308,18 @@
     let unsubscribeHistory = () => {};
 
     void (async () => {
-      unlistenExitRequested = await listen('app-exit-requested', () => {
-        void handleExitRequested().catch(err => {
-          exitInProgress = false;
-          console.error('Failed to exit cleanly:', err);
+      try {
+        unlistenExitRequested = await listen('app-exit-requested', () => {
+          void handleExitRequested().catch(err => {
+            exitInProgress = false;
+            console.error('Failed to exit cleanly:', err);
+          });
         });
-      });
-      if (disposed) { unlistenExitRequested(); return; }
+        if (disposed) { unlistenExitRequested(); return; }
+      } catch (err) {
+        // The backend's exit fallback still closes the app; don't block startup.
+        console.error('Could not listen for exit requests:', err);
+      }
 
       await initializeApp();
       if (disposed) return;
@@ -358,7 +371,7 @@
         downloadHistory.update(history =>
           history.map(item =>
             item.trackId === track_id
-              ? { ...item, errorMsg: `Warning: Tags not written - ${error}` }
+              ? { ...item, errorMsg: get(translate)('warnings.tagsNotWritten', { values: { error } }) }
               : item
           )
         );

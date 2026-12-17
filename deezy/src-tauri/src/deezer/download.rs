@@ -11,7 +11,8 @@ use tokio::io::AsyncWriteExt;
 use super::bandwidth::BandwidthLimiter;
 use super::models::DownloadProgress;
 use super::models::DownloadResult;
-use super::{crypto, get_quality_ext, DeezerClient};
+use super::{crypto, deezer_id, extract_string_or_u64, get_quality_ext, DeezerClient};
+use crate::audio::{looks_like, until_cancelled};
 use crate::paths::{
     build_download_path, cleanup_temp_file_async, create_temp_download_file,
     finalize_download_file, find_existing_download, parse_u32_from_value, TrackPathMeta,
@@ -23,6 +24,30 @@ const MAX_TRACK_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB safety cap
 /// destination counts as already downloaded, whatever quality was requested,
 /// since the delivered quality can differ from the requested one.
 const AUDIO_EXTENSIONS: [&str; 2] = [".mp3", ".flac"];
+
+pub(crate) fn canceled(quality: &str, actual_quality: &str) -> DownloadResult {
+    DownloadResult {
+        file_path: String::new(),
+        requested_quality: quality.to_string(),
+        actual_quality: actual_quality.to_string(),
+        status: "canceled".to_string(),
+    }
+}
+
+fn song_id(track_data: &Value) -> Result<String, String> {
+    let id = extract_string_or_u64(&track_data["SNG_ID"]).ok_or("Track unavailable (no SNG_ID)")?;
+    deezer_id(&id)?;
+    Ok(id)
+}
+
+fn validate_audio(ext: &str, bytes: &[u8]) -> Result<(), String> {
+    // The MP4 container is called .m4a by the shared audio sniffer.
+    let container = if ext == ".mp4" { ".m4a" } else { ext };
+    if !looks_like(container, bytes) {
+        return Err(format!("Deezer returned invalid {ext} audio"));
+    }
+    Ok(())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub async fn download_track(
@@ -38,35 +63,18 @@ pub async fn download_track(
     app: &tauri::AppHandle,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<DownloadResult, String> {
-    let track = client.get_track(track_id).await?;
-
-    let track_data = if track.get("DATA").is_some() {
-        &track["DATA"]
-    } else {
-        &track
+    let Some(track) = until_cancelled(client.get_track(track_id), &cancel_flag).await else {
+        return Ok(canceled(quality, ""));
     };
-
-    let title = track_data["SNG_TITLE"]
-        .as_str()
-        .unwrap_or("Unknown")
-        .to_string();
-    let artist = track_data["ART_NAME"]
-        .as_str()
-        .unwrap_or("Unknown")
-        .to_string();
-    let album_title = track_data["ALB_TITLE"]
-        .as_str()
-        .unwrap_or("Unknown")
-        .to_string();
-
-    let album_id = extract_val(&track_data["ALB_ID"]);
-    let sng_id = extract_val(&track_data["SNG_ID"]);
-
-    let mut full_title = title.clone();
-    if let Some(version) = track_data["VERSION"].as_str() {
-        if !version.is_empty() {
-            full_title = format!("{} {}", full_title, version);
-        }
+    let track = track?;
+    let track_data = track.get("DATA").unwrap_or(&track);
+    // A malformed song must not count as a successful skip, even if its
+    // display name matches an existing file.
+    let sng_id = song_id(track_data)?;
+    let mut full_title = track_data["SNG_TITLE"].as_str().unwrap_or("Unknown").to_string();
+    if let Some(version) = track_data["VERSION"].as_str().filter(|s| !s.is_empty()) {
+        full_title.push(' ');
+        full_title.push_str(version);
     }
 
     emit_progress(app, track_id, &full_title, 0.0, "resolving");
@@ -83,6 +91,9 @@ pub async fn download_track(
             &AUDIO_EXTENSIONS,
         )
         .await?;
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Ok(canceled(quality, ""));
+        }
         if let Some(existing_path) = existing {
             emit_progress(app, track_id, &full_title, 100.0, "complete");
             return Ok(DownloadResult {
@@ -94,9 +105,11 @@ pub async fn download_track(
         }
     }
 
-    let (url, actual_quality) = client
-        .get_track_download_url(&track, quality, true)
-        .await?;
+    let resolve = client.get_track_download_url(&track, quality, true);
+    let Some(resolved) = until_cancelled(resolve, &cancel_flag).await else {
+        return Ok(canceled(quality, ""));
+    };
+    let (url, actual_quality) = resolved?;
 
     let ext = get_quality_ext(&actual_quality);
     let bf_key = crypto::get_blowfish_key(&sng_id)?;
@@ -125,12 +138,10 @@ pub async fn download_track(
 
     emit_progress(app, track_id, &full_title, 5.0, "downloading");
 
-    let response = client
-        .http
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {}", e.without_url()))?;
+    let Some(response) = until_cancelled(client.http.get(&url).send(), &cancel_flag).await else {
+        return Ok(canceled(quality, &actual_quality));
+    };
+    let response = response.map_err(|e| format!("Download failed: {}", e.without_url()))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -171,17 +182,13 @@ pub async fn download_track(
     // One event per whole percent instead of one per 2 KiB chunk.
     let mut last_percent = 5u32;
 
-    while let Some(item) = stream.next().await {
-        if cancel_flag.load(Ordering::Relaxed) {
+    loop {
+        let Some(next) = until_cancelled(stream.next(), &cancel_flag).await else {
             drop(file);
             cleanup_temp_file_async(&temp_download_path).await;
-            return Ok(DownloadResult {
-                file_path: String::new(),
-                requested_quality: quality.to_string(),
-                actual_quality: actual_quality.clone(),
-                status: "canceled".to_string(),
-            });
-        }
+            return Ok(canceled(quality, &actual_quality));
+        };
+        let Some(item) = next else { break };
 
         let bytes = match item {
             Ok(bytes) => bytes,
@@ -208,12 +215,7 @@ pub async fn download_track(
             if cancel_flag.load(Ordering::Relaxed) {
                 drop(file);
                 cleanup_temp_file_async(&temp_download_path).await;
-                return Ok(DownloadResult {
-                    file_path: String::new(),
-                    requested_quality: quality.to_string(),
-                    actual_quality: actual_quality.clone(),
-                    status: "canceled".to_string(),
-                });
+                return Ok(canceled(quality, &actual_quality));
             }
 
             let chunk: Vec<u8> = buffer.drain(..2048).collect();
@@ -232,6 +234,9 @@ pub async fn download_track(
                         return Err(format!("Decryption failed: {}", e));
                     }
                 };
+                if chunk_index == 0 {
+                    validate_audio(ext, &decrypted)?;
+                }
                 if let Err(e) = file.write_all(&decrypted).await {
                     drop(file);
                     cleanup_temp_file_async(&temp_download_path).await;
@@ -270,12 +275,10 @@ pub async fn download_track(
         if cancel_flag.load(Ordering::Relaxed) {
             drop(file);
             cleanup_temp_file_async(&temp_download_path).await;
-            return Ok(DownloadResult {
-                file_path: String::new(),
-                requested_quality: quality.to_string(),
-                actual_quality: actual_quality.clone(),
-                status: "canceled".to_string(),
-            });
+            return Ok(canceled(quality, &actual_quality));
+        }
+        if chunk_index == 0 {
+            validate_audio(ext, &buffer)?;
         }
 
         if downloaded.saturating_add(buffer.len() as u64) > MAX_TRACK_DOWNLOAD_BYTES {
@@ -296,12 +299,26 @@ pub async fn download_track(
     }
     drop(file);
 
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Ok(canceled(quality, &actual_quality));
+    }
     emit_progress(app, track_id, &full_title, 92.0, "tagging");
 
-    let tag_result = if ext == ".mp3" {
-        write_mp3_tags(&temp_download_path, &full_title, &artist, &album_title, track_data, client, &album_id).await
-    } else if ext == ".flac" {
-        write_flac_tags(&temp_download_path, &full_title, &artist, &album_title, track_data, client, &album_id).await
+    let tag_result = if matches!(ext, ".mp3" | ".flac") {
+        let metadata = album_tags(client, track_data);
+        let Some((album, cover)) = until_cancelled(metadata, &cancel_flag).await else {
+            return Ok(canceled(quality, &actual_quality));
+        };
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Ok(canceled(quality, &actual_quality));
+        }
+        let write = if ext == ".mp3" { write_mp3_tags } else { write_flac_tags };
+        let title = path_meta.title;
+        tag_audio(&temp_download_path, move |copy| {
+            let track_data = track.get("DATA").unwrap_or(&track);
+            write(copy, &title, track_data, &album, cover)
+        })
+        .await
     } else {
         Ok(())
     };
@@ -319,12 +336,7 @@ pub async fn download_track(
 
     if cancel_flag.load(Ordering::Relaxed) {
         cleanup_temp_file_async(&temp_download_path).await;
-        return Ok(DownloadResult {
-            file_path: String::new(),
-            requested_quality: quality.to_string(),
-            actual_quality: actual_quality.clone(),
-            status: "canceled".to_string(),
-        });
+        return Ok(canceled(quality, &actual_quality));
     }
 
     // Hard-linking is an atomic no-overwrite operation. If another concurrent
@@ -374,20 +386,55 @@ pub async fn download_track(
     })
 }
 
-async fn write_mp3_tags(
+/// Album metadata and artwork are optional. Keep both network waits inside
+/// the same cancellable future, separate from the blocking file operation.
+async fn album_tags(client: &DeezerClient, track_data: &Value) -> (Value, Option<Vec<u8>>) {
+    let Some(id) = extract_string_or_u64(&track_data["ALB_ID"]).filter(|id| id != "0") else {
+        return (Value::Null, None);
+    };
+    let Ok(album) = client.get_album(&id).await else {
+        return (Value::Null, None);
+    };
+    let cover_id = album["cover_small"]
+        .as_str()
+        .and_then(|url| url.split_once("cover/"))
+        .and_then(|(_, suffix)| suffix.split('/').next())
+        .filter(|id| !id.is_empty());
+    let cover = match cover_id {
+        Some(id) => client.get_album_cover(id, 1000).await.ok(),
+        None => None,
+    };
+    (album, cover)
+}
+
+async fn tag_audio(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let path = path.to_path_buf();
+    // Build the tags in the blocking task too: even a parser or writer
+    // panic must leave a publishable original and only produce a warning.
+    tokio::task::spawn_blocking(move || crate::tags::tag_copy(&path, write))
+        .await
+        .map_err(|_| "Deezer tagging task failed".to_string())?
+}
+
+fn genre(album: &Value) -> Option<&str> {
+    album["genres"]["data"].as_array()?.first()?["name"].as_str()
+}
+
+fn write_mp3_tags(
     path: &Path,
     title: &str,
-    artist: &str,
-    album: &str,
     track_data: &Value,
-    client: &DeezerClient,
-    album_id: &str,
+    album: &Value,
+    cover: Option<Vec<u8>>,
 ) -> Result<(), String> {
     let mut tag = id3::Tag::new();
 
     tag.set_title(title);
-    tag.set_artist(artist);
-    tag.set_album(album);
+    tag.set_artist(track_data["ART_NAME"].as_str().unwrap_or("Unknown"));
+    tag.set_album(track_data["ALB_TITLE"].as_str().unwrap_or("Unknown"));
 
     if let Some(album_artist) = track_data["ART_NAME"].as_str() {
         tag.set_album_artist(album_artist);
@@ -404,77 +451,38 @@ async fn write_mp3_tags(
         tag.set_disc(n);
     }
 
-    if !album_id.is_empty() && album_id != "0" {
-        if let Ok(album_data) = client.get_album(album_id).await {
-            if let Some(cover_small) = album_data["cover_small"].as_str() {
-                let cover_id = cover_small
-                    .split("cover/")
-                    .nth(1)
-                    .and_then(|s| s.split('/').next())
-                    .unwrap_or("");
-
-                if !cover_id.is_empty() {
-                    if let Ok(cover_bytes) = client.get_album_cover(cover_id, 1000).await {
-                        tag.add_frame(id3::Frame::with_content(
-                            "APIC",
-                            id3::Content::Picture(id3::frame::Picture {
-                                mime_type: "image/jpeg".to_string(),
-                                picture_type: id3::frame::PictureType::CoverFront,
-                                description: String::new(),
-                                data: cover_bytes,
-                            }),
-                        ));
-                    }
-                }
-            }
-
-            if let Some(genres) = album_data["genres"]["data"].as_array() {
-                if let Some(first) = genres.first() {
-                    if let Some(name) = first["name"].as_str() {
-                        tag.set_genre(name);
-                    }
-                }
-            }
-
-            if let Some(label) = album_data["label"].as_str() {
-                tag.add_frame(id3::Frame::with_content(
-                    "TPUB",
-                    id3::Content::Text(label.to_string()),
-                ));
-            }
-        }
+    if let Some(data) = cover {
+        tag.add_frame(id3::Frame::with_content(
+            "APIC",
+            id3::Content::Picture(id3::frame::Picture {
+                mime_type: "image/jpeg".to_string(),
+                picture_type: id3::frame::PictureType::CoverFront,
+                description: String::new(),
+                data,
+            }),
+        ));
     }
-
-    let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        tag.write_to_path(path, id3::Version::Id3v24)
-            .map_err(|e| format!("Tag write error: {}", e))
-    })
-    .await
-    .map_err(|e| format!("MP3 tagging task failed: {}", e))??;
-
-    Ok(())
+    if let Some(name) = genre(album) {
+        tag.set_genre(name);
+    }
+    if let Some(label) = album["label"].as_str() {
+        tag.add_frame(id3::Frame::with_content("TPUB", id3::Content::Text(label.to_string())));
+    }
+    tag.write_to_path(path, id3::Version::Id3v24)
+        .map_err(|e| format!("Tag write error: {}", e))
 }
 
-async fn write_flac_tags(
+fn write_flac_tags(
     path: &Path,
     title: &str,
-    artist: &str,
-    album: &str,
     track_data: &Value,
-    client: &DeezerClient,
-    album_id: &str,
+    album: &Value,
+    cover: Option<Vec<u8>>,
 ) -> Result<(), String> {
-    let read_path = path.to_path_buf();
-    let mut tag = tokio::task::spawn_blocking(move || {
-        metaflac::Tag::read_from_path(read_path).map_err(|e| format!("FLAC read error: {}", e))
-    })
-    .await
-    .map_err(|e| format!("FLAC tagging task failed: {}", e))??;
-
+    let mut tag = metaflac::Tag::read_from_path(path).map_err(|e| format!("FLAC read error: {}", e))?;
     tag.set_vorbis("TITLE", vec![title]);
-    tag.set_vorbis("ARTIST", vec![artist]);
-    tag.set_vorbis("ALBUM", vec![album]);
+    tag.set_vorbis("ARTIST", vec![track_data["ART_NAME"].as_str().unwrap_or("Unknown")]);
+    tag.set_vorbis("ALBUM", vec![track_data["ALB_TITLE"].as_str().unwrap_or("Unknown")]);
 
     if let Some(album_artist) = track_data["ART_NAME"].as_str() {
         tag.set_vorbis("ALBUMARTIST", vec![album_artist]);
@@ -491,49 +499,16 @@ async fn write_flac_tags(
         tag.set_vorbis("DISCNUMBER", vec![n.to_string()]);
     }
 
-    if !album_id.is_empty() && album_id != "0" {
-        if let Ok(album_data) = client.get_album(album_id).await {
-            if let Some(cover_small) = album_data["cover_small"].as_str() {
-                let cover_id = cover_small
-                    .split("cover/")
-                    .nth(1)
-                    .and_then(|s| s.split('/').next())
-                    .unwrap_or("");
-
-                if !cover_id.is_empty() {
-                    if let Ok(cover_bytes) = client.get_album_cover(cover_id, 1000).await {
-                        tag.add_picture(
-                            "image/jpeg",
-                            metaflac::block::PictureType::CoverFront,
-                            cover_bytes,
-                        );
-                    }
-                }
-            }
-
-            if let Some(genres) = album_data["genres"]["data"].as_array() {
-                if let Some(first) = genres.first() {
-                    if let Some(name) = first["name"].as_str() {
-                        tag.set_vorbis("GENRE", vec![name]);
-                    }
-                }
-            }
-
-            if let Some(label) = album_data["label"].as_str() {
-                tag.set_vorbis("LABEL", vec![label]);
-            }
-        }
+    if let Some(data) = cover {
+        tag.add_picture("image/jpeg", metaflac::block::PictureType::CoverFront, data);
     }
-
-    let write_path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        tag.write_to_path(write_path)
-            .map_err(|e| format!("FLAC tag write error: {}", e))
-    })
-    .await
-    .map_err(|e| format!("FLAC tagging task failed: {}", e))??;
-
-    Ok(())
+    if let Some(name) = genre(album) {
+        tag.set_vorbis("GENRE", vec![name]);
+    }
+    if let Some(label) = album["label"].as_str() {
+        tag.set_vorbis("LABEL", vec![label]);
+    }
+    tag.write_to_path(path).map_err(|e| format!("FLAC tag write error: {}", e))
 }
 
 fn emit_progress(
@@ -560,18 +535,46 @@ fn release_year(track_data: &Value) -> Option<&str> {
     track_data["PHYSICAL_RELEASE_DATE"].as_str()?.get(..4)
 }
 
-fn extract_val(val: &Value) -> String {
-    val.as_str()
-        .map(|s| s.to_string())
-        .or_else(|| val.as_u64().map(|n| n.to_string()))
-        .or_else(|| val.as_i64().map(|n| n.to_string()))
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::release_year;
+    use super::{release_year, song_id, tag_audio, validate_audio};
     use serde_json::json;
+
+    #[test]
+    fn invalid_song_metadata_cannot_be_skipped_or_resolved() {
+        for track in [
+            json!({}), json!({"SNG_ID": ""}), json!({"SNG_ID": -12}),
+            json!({"SNG_ID": "123?"}), json!({"SNG_ID": "123456789012345678901"}),
+        ] {
+            assert!(song_id(&track).is_err());
+        }
+        assert_eq!(song_id(&json!({"SNG_ID": 42})).unwrap(), "42");
+        assert_eq!(song_id(&json!({"SNG_ID": "123"})).unwrap(), "123");
+    }
+
+    #[test]
+    fn rejects_error_pages_and_mismatched_containers_even_for_short_responses() {
+        assert!(validate_audio(".mp3", b"<html>Access denied").is_err());
+        assert!(validate_audio(".flac", b"ID3\x04\x00\x00\x00\x00\x00\x00").is_err());
+        assert!(validate_audio(".mp3", b"\xff").is_err());
+        assert!(validate_audio(".flac", b"fLaC\0\0\0\x22").is_ok());
+        assert!(validate_audio(".mp4", b"\x00\x00\x00\x18ftyp").is_ok());
+    }
+
+    #[tokio::test]
+    async fn panicking_tag_writer_leaves_the_original_audio_available() {
+        let dest = std::env::temp_dir().join("wavekeep-deezer-tag-test.flac");
+        let (guard, file) = crate::paths::create_temp_download_file(&dest, "123").await.unwrap();
+        drop(file);
+        let original = b"fLaC-original-audio";
+        std::fs::write(guard.path(), original).unwrap();
+        let result = tag_audio(guard.path(), |copy| {
+            std::fs::write(copy, b"truncated").unwrap();
+            panic!("tag writer panicked");
+        }).await;
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(guard.path()).unwrap(), original);
+    }
 
     #[test]
     fn release_year_never_splits_a_character() {

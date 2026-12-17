@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::auth::SpotifyClient;
 use super::bare_track_id;
-use crate::audio::{emit_progress, fetch_cover, looks_like};
+use crate::audio::{emit_progress, fetch_cover, looks_like, until_cancelled};
 use crate::tags::{self, TrackTags};
 use crate::deezer::bandwidth::BandwidthLimiter;
 use crate::deezer::models::DownloadResult;
@@ -264,7 +264,12 @@ pub async fn download_track(
     crate::logging::info("spotify", format!("stream complete: {} bytes, tagging", downloaded));
     emit_progress(app, track_key, &track.title, 92.0, "tagging");
 
-    let cover = fetch_cover(&client.http, &track.cover_medium).await;
+    let Some(cover) = until_cancelled(fetch_cover(&client.http, &track.cover_medium), &cancel_flag).await else {
+        return Ok(canceled_result(quality, &actual_quality));
+    };
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Ok(canceled_result(quality, &actual_quality));
+    }
     let tag_path = temp_path.clone();
     let tag_track = TrackTags::from(&track);
     let tag_ext = ext.to_string();
@@ -489,6 +494,7 @@ fn label_for(format: AudioFileFormat) -> String {
     match format {
         FLAC_FLAC | FLAC_FLAC_24BIT => "FLAC".to_string(),
         OGG_VORBIS_320 | MP3_320 | AAC_320 => "SPOTIFY_320".to_string(),
+        MP3_256 => "SPOTIFY_256".to_string(),
         OGG_VORBIS_160 | MP3_160 | MP3_160_ENC | AAC_160 => "SPOTIFY_160".to_string(),
         OGG_VORBIS_96 | MP3_96 => "SPOTIFY_96".to_string(),
         _ => "SPOTIFY_AAC".to_string(),
@@ -562,7 +568,7 @@ mod tests {
             let (file_id, ext, label) = select_file(&available, "very-high").unwrap();
             assert_eq!(file_id, available[&MP3_256]);
             assert_eq!(ext, ".mp3");
-            assert!(!label.is_empty());
+            assert_eq!(label, "SPOTIFY_256");
         }
 
         let (_, ext, _) = select_file(&files(&[AAC_24, FLAC_FLAC]), "normal").unwrap();

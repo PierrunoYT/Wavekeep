@@ -73,6 +73,7 @@ impl DeezerClient {
         &self,
         playlist_id: &str,
     ) -> Result<Vec<SearchResult>, String> {
+        let playlist_id = deezer_id(playlist_id)?;
         let data = self
             .api_call(
                 "playlist.getSongs",
@@ -89,9 +90,9 @@ impl DeezerClient {
         let loved_tracks_id = self
             .user
             .as_ref()
-            .and_then(|user| user.loved_tracks_id.clone())
+            .and_then(|user| user.loved_tracks_id.as_deref())
             .ok_or("Loved Tracks are not available for this account")?;
-        self.get_private_playlist_tracks(&loved_tracks_id).await
+        self.get_private_playlist_tracks(loved_tracks_id).await
     }
 
     pub async fn get_user_playlists(&self) -> Result<Vec<PlaylistResult>, String> {

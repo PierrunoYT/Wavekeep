@@ -26,7 +26,6 @@ const CALLBACK_PORT: u16 = 5588;
 /// How long a browser login may stay open before its callback listener is
 /// shut down and the port released.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// librespot-oauth refreshes with a client that has no timeout of its own.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 /// Access tokens live for an hour; a stored expiry further out than this is
 /// corrupt or tampered with and is clamped.
@@ -74,7 +73,6 @@ struct StoredToken {
 /// Web API credential bound to the user's own client ID. Search draws on that
 /// app's quota instead of the one shared by every librespot install.
 struct WebAuth {
-    oauth: OAuthClient,
     client_id: String,
     token: RwLock<OAuthToken>,
 }
@@ -89,7 +87,6 @@ struct StoredWebToken {
 
 pub struct SpotifyClient {
     pub session: Session,
-    pub oauth: OAuthClient,
     pub http: reqwest::Client,
     token: RwLock<OAuthToken>,
     web: Option<WebAuth>,
@@ -110,12 +107,80 @@ enum PendingSave {
 }
 
 impl PendingSave {
-    fn save(&self) -> Result<(), String> {
-        match self {
-            PendingSave::Default(token) => save_token(token),
-            PendingSave::Web(token) => save_web_token(token),
+    async fn persist(self) {
+        // Persistence is best-effort: a missing keyring must not break playback.
+        let result = blocking(move || match self {
+            Self::Default(token) => save_token(&token),
+            Self::Web(token) => save_web_token(&token),
+        })
+        .await;
+        if let Err(error) = result {
+            crate::logging::warn("spotify", format!("Could not persist the Spotify credential: {}", error));
         }
     }
+}
+
+/// A refresh must use the same client ID and keyring entry as the original grant.
+#[derive(Clone, Copy)]
+enum Grant<'a> {
+    Default(&'a Profile),
+    Web(&'a str),
+}
+
+impl<'a> Grant<'a> {
+    fn client_id(self) -> &'a str {
+        match self {
+            Self::Default(_) => DEFAULT_CLIENT_ID,
+            Self::Web(id) => id,
+        }
+    }
+
+    fn pending_save(self, token: &OAuthToken) -> PendingSave {
+        let access_token = token.access_token.clone();
+        let refresh_token = token.refresh_token.clone();
+        let expires_at_unix = instant_to_unix(token.expires_at);
+        match self {
+            Self::Default(profile) => PendingSave::Default(StoredToken {
+                access_token,
+                refresh_token,
+                expires_at_unix,
+                profile: profile.clone(),
+            }),
+            Self::Web(client_id) => PendingSave::Web(StoredWebToken {
+                client_id: client_id.to_string(),
+                access_token,
+                refresh_token,
+                expires_at_unix,
+            }),
+        }
+    }
+
+    /// Called under the command's auth lock, before there is a live client.
+    /// A rotation invalidates the previous grant even if /me or the AP fails next.
+    async fn refresh_saved(self, token: &mut OAuthToken) -> Result<bool, String> {
+        match refresh_with_timeout(self.client_id(), &token.refresh_token).await {
+            Ok(fresh) => {
+                *token = fresh;
+                self.pending_save(token).persist().await;
+                Ok(true)
+            }
+            Err(RefreshError::InvalidGrant) => {
+                match self {
+                    Self::Default(_) => blocking(clear_token).await?,
+                    Self::Web(_) => blocking(clear_web_token).await?,
+                }
+                Ok(false)
+            }
+            Err(error) => Err(format!("Spotify token refresh failed: {}", error)),
+        }
+    }
+}
+
+fn usable_token(token: &OAuthToken, rejected: Option<&str>) -> Option<String> {
+    // A late 401 only invalidates the token that was actually sent, not a
+    // replacement that another request already obtained in the meantime.
+    let valid = token.expires_at > Instant::now() + Duration::from_secs(30);
+    (valid && rejected != Some(token.access_token.as_str())).then(|| token.access_token.clone())
 }
 
 impl SpotifyClient {
@@ -127,56 +192,32 @@ impl SpotifyClient {
 
     /// Returns a valid bearer token, refreshing it shortly before expiry.
     pub async fn access_token(&self) -> Result<String, String> {
-        let lock = match &self.web {
-            Some(web) => &web.token,
-            None => &self.token,
-        };
-        let still_valid = {
-            let token = lock.read().await;
-            token.expires_at > Instant::now() + Duration::from_secs(30)
-        };
-        if still_valid {
-            return Ok(lock.read().await.access_token.clone());
-        }
-        self.refresh_token().await
+        self.bearer_token(None).await
     }
 
-    /// Forces a refresh, e.g. after the Web API answered 401.
-    pub async fn refresh_token(&self) -> Result<String, String> {
-        let (oauth, lock) = match &self.web {
-            Some(web) => (&web.oauth, &web.token),
-            None => (&self.oauth, &self.token),
+    pub(super) async fn bearer_token(&self, rejected: Option<&str>) -> Result<String, String> {
+        let (grant, lock) = match &self.web {
+            Some(web) => (Grant::Web(&web.client_id), &web.token),
+            None => (Grant::Default(&self.profile), &self.token),
         };
-        let seen_access_token = lock.read().await.access_token.clone();
-        let gate = self.refresh_gate.lock().await;
-        {
-            // Another request refreshed while this one waited for the gate.
-            let token = lock.read().await;
-            if token.access_token != seen_access_token {
-                return Ok(token.access_token.clone());
-            }
+        if let Some(current) = usable_token(&*lock.read().await, rejected) {
+            return Ok(current);
         }
 
-        let refresh_token = lock.read().await.refresh_token.clone();
-        let fresh = refresh_with_timeout(oauth, &refresh_token)
+        let gate = self.refresh_gate.lock().await;
+        let refresh_token = {
+            let token = lock.read().await;
+            if let Some(current) = usable_token(&token, rejected) {
+                return Ok(current);
+            }
+            token.refresh_token.clone()
+        };
+        let fresh = refresh_with_timeout(grant.client_id(), &refresh_token)
             .await
             .map_err(|e| format!("Spotify token refresh failed: {}", e))?;
 
         let access_token = fresh.access_token.clone();
-        let pending = match &self.web {
-            Some(web) => PendingSave::Web(StoredWebToken {
-                client_id: web.client_id.clone(),
-                access_token: fresh.access_token.clone(),
-                refresh_token: fresh.refresh_token.clone(),
-                expires_at_unix: instant_to_unix(fresh.expires_at),
-            }),
-            None => PendingSave::Default(StoredToken {
-                access_token: fresh.access_token.clone(),
-                refresh_token: fresh.refresh_token.clone(),
-                expires_at_unix: instant_to_unix(fresh.expires_at),
-                profile: self.profile.clone(),
-            }),
-        };
+        let pending = grant.pending_save(&fresh);
         *lock.write().await = fresh;
 
         // Requests waiting at the gate can use the new token now; the keyring
@@ -185,11 +226,8 @@ impl SpotifyClient {
         // still land in refresh order and the newest refresh token wins.
         let persist = self.persist.lock().await;
         drop(gate);
-        // Persistence is best-effort: a missing keyring must not break playback.
         if *persist {
-            if let Err(error) = blocking(move || pending.save()).await {
-                crate::logging::warn("spotify", format!("Could not persist the refreshed Spotify credential: {}", error));
-            }
+            pending.persist().await;
         }
         Ok(access_token)
     }
@@ -199,13 +237,17 @@ impl SpotifyClient {
 /// not the default, a second login is made for it and used for the Web API.
 ///
 /// Nothing is stored and no AP session is opened until the account is known
-/// to be Premium (see `premium_profile`).
+/// to be Premium (see `profile_from_me`).
 pub async fn login(device_id: &str, web_client_id: &str) -> Result<Arc<SpotifyClient>, String> {
     let token = browser_login(DEFAULT_CLIENT_ID).await.map_err(|e| match e {
         BrowserLoginError::TimedOut => e.to_string(),
         BrowserLoginError::Failed(e) => format!("Spotify login failed: {}", e),
     })?;
-    let oauth = build_oauth(DEFAULT_CLIENT_ID)?;
+    // The two browser authorizations can belong to different accounts. Only
+    // the token that will open the AP session can prove its Premium status.
+    let http = build_http()?;
+    let me = current_user(&http, &token.access_token).await.map_err(|e| e.to_string())?;
+    let profile = profile_from_me(&me).map_err(|e| e.to_string())?;
 
     let web_token = if web_client_id == DEFAULT_CLIENT_ID {
         None
@@ -230,42 +272,26 @@ pub async fn login(device_id: &str, web_client_id: &str) -> Result<Arc<SpotifyCl
                 }
             }
         };
+        let web_me = current_user(&http, &web_token.access_token).await.map_err(|e| e.to_string())?;
+        require_same_account(&me, &web_me)?;
         Some(web_token)
     };
 
-    // The custom ID's token draws on its own quota, so it is preferred for
-    // the check; both logins are made in the same browser, for one account.
-    let http = build_http()?;
-    let check_token = web_token.as_ref().unwrap_or(&token);
-    let profile = premium_profile(&http, &check_token.access_token)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let web = match web_token {
-        None => None,
-        Some(web_token) => {
-            let stored = StoredWebToken {
-                client_id: web_client_id.to_string(),
-                access_token: web_token.access_token.clone(),
-                refresh_token: web_token.refresh_token.clone(),
-                expires_at_unix: instant_to_unix(web_token.expires_at),
-            };
-            if let Err(error) = blocking(move || save_web_token(&stored)).await {
-                crate::logging::warn("spotify", format!("Could not persist the custom Client ID credential: {}", error));
-            }
-            Some(WebAuth {
-                oauth: build_oauth(web_client_id)?,
-                client_id: web_client_id.to_string(),
-                token: RwLock::new(web_token),
-            })
-        }
-    };
-
     let session = open_session(device_id, &token.access_token).await?;
-    finish_connect(session, http, oauth, token, web, profile).await
+    Grant::Default(&profile).pending_save(&token).persist().await;
+    let web = if let Some(web_token) = web_token {
+        Grant::Web(web_client_id).pending_save(&web_token).persist().await;
+        Some(WebAuth {
+            client_id: web_client_id.to_string(),
+            token: RwLock::new(web_token),
+        })
+    } else {
+        None
+    };
+    Ok(finish_connect(session, http, token, web, profile))
 }
 
-/// Why `premium_profile` refused to let a session open.
+/// Why the account check refused to let a session open.
 #[derive(Debug)]
 enum AccountCheckError {
     /// The account is not Premium (`product` is e.g. `free` or `open`).
@@ -281,10 +307,10 @@ impl std::fmt::Display for AccountCheckError {
         match self {
             AccountCheckError::NotPremium => f.write_str(PREMIUM_REQUIRED_MESSAGE),
             AccountCheckError::Unauthorized => {
-                f.write_str("Could not check the Spotify account type: Spotify rejected the login (401)")
+                f.write_str("Could not verify the Spotify account: Spotify rejected the login (401)")
             }
             AccountCheckError::Unavailable(error) => {
-                write!(f, "Could not check the Spotify account type, so Wavekeep did not connect: {}", error)
+                write!(f, "Could not verify the Spotify account, so Wavekeep did not connect: {}", error)
             }
         }
     }
@@ -294,16 +320,9 @@ const PREMIUM_REQUIRED_MESSAGE: &str =
     "Spotify Premium is required. Spotify Free accounts cannot be used: the Spotify library Wavekeep uses \
      closes the whole app when it connects to a Free account, so Wavekeep does not connect.";
 
-/// Reads the account from `GET /v1/me` and accepts only Premium.
-///
-/// librespot-core calls `std::process::exit(1)` as soon as the access point
-/// reports a non-Premium account (`Session::check_catalogue`), which ends
-/// Wavekeep without a panic or log line. So this must pass before every
-/// `open_session`, and any doubt (429, network error, missing `product`)
-/// refuses to connect rather than risk that exit.
-async fn premium_profile(http: &reqwest::Client, access_token: &str) -> Result<Profile, AccountCheckError> {
+async fn current_user(http: &reqwest::Client, access_token: &str) -> Result<serde_json::Value, AccountCheckError> {
     let mut throttled = 0;
-    let body = loop {
+    loop {
         let response = http
             .get(format!("{}/me", super::api::API))
             .bearer_auth(access_token)
@@ -318,11 +337,6 @@ async fn premium_profile(http: &reqwest::Client, access_token: &str) -> Result<P
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(1)
             .max(1);
-        let bytes = crate::audio::read_capped(response, super::MAX_RESPONSE_BYTES, "Spotify response")
-            .await
-            .map_err(AccountCheckError::Unavailable)?;
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-
         match status.as_u16() {
             401 => return Err(AccountCheckError::Unauthorized),
             429 => {
@@ -335,33 +349,57 @@ async fn premium_profile(http: &reqwest::Client, access_token: &str) -> Result<P
                     tokio::time::sleep(Duration::from_secs(retry_after)).await;
                     continue;
                 }
-                return Err(AccountCheckError::Unavailable(super::api::rate_limit_message()));
+                return Err(AccountCheckError::Unavailable(
+                    "Spotify rate limited the account check (429). Try connecting again later.".to_string(),
+                ));
             }
             _ if !status.is_success() => {
-                return Err(AccountCheckError::Unavailable(format!(
-                    "Spotify API error ({}): {}",
-                    status.as_u16(),
-                    super::api::api_error(&body)
-                )));
+                return Err(AccountCheckError::Unavailable(format!("Spotify API error ({})", status.as_u16())));
             }
-            _ => break body,
+            _ => {
+                let bytes = crate::audio::read_capped(response, super::MAX_RESPONSE_BYTES, "Spotify response")
+                    .await
+                    .map_err(AccountCheckError::Unavailable)?;
+                return serde_json::from_slice(&bytes)
+                    .map_err(|_| AccountCheckError::Unavailable("Invalid Spotify profile response".to_string()));
+            }
         }
-    };
-    profile_from_me(&body)
+    }
 }
 
+fn user_id(body: &serde_json::Value) -> Result<&str, AccountCheckError> {
+    body["id"].as_str().filter(|id| !id.trim().is_empty()).ok_or_else(|| {
+        AccountCheckError::Unavailable("Spotify did not report the account ID".to_string())
+    })
+}
+
+/// Development-mode apps may omit `product`. The custom grant is used only
+/// for Web API requests and must identify the already-verified AP account.
+fn require_same_account(ap: &serde_json::Value, other: &serde_json::Value) -> Result<(), String> {
+    let ap_id = user_id(ap).map_err(|e| e.to_string())?;
+    let other_id = user_id(other).map_err(|e| e.to_string())?;
+    let account_ids = ap["account_id"].as_str().zip(other["account_id"].as_str());
+    if ap_id != other_id || account_ids.is_some_and(|(left, right)| left != right) {
+        return Err("The Spotify logins belong to different accounts. Reconnect using the same account both times.".to_string());
+    }
+    Ok(())
+}
+
+/// librespot-core calls `std::process::exit(1)` when the AP reports a
+/// non-Premium account. Require explicit Premium on that exact token before
+/// every `open_session`, including the retry after a refresh.
 fn profile_from_me(body: &serde_json::Value) -> Result<Profile, AccountCheckError> {
-    let product = body["product"].as_str().unwrap_or_default();
-    if product.is_empty() {
-        return Err(AccountCheckError::Unavailable(
-            "Spotify did not report the account type".to_string(),
-        ));
-    }
-    if product != "premium" {
-        crate::logging::warn("spotify", format!("Account is not Premium ({}); not connecting", product));
-        return Err(AccountCheckError::NotPremium);
-    }
-    let id = body["id"].as_str().unwrap_or_default().to_string();
+    let product = match body["product"].as_str() {
+        Some("premium") => "premium",
+        Some("free" | "open") => {
+            crate::logging::warn("spotify", "Account is not Premium; not connecting");
+            return Err(AccountCheckError::NotPremium);
+        }
+        _ => return Err(AccountCheckError::Unavailable(
+            "Spotify did not report a recognized account type".to_string(),
+        )),
+    };
+    let id = user_id(body)?.to_string();
     let name = body["display_name"]
         .as_str()
         .filter(|name| !name.is_empty())
@@ -463,147 +501,108 @@ pub async fn restore(
         return Ok(None);
     };
 
-    let oauth = build_oauth(DEFAULT_CLIENT_ID)?;
-    let mut token = OAuthToken {
-        access_token: stored.access_token,
-        refresh_token: stored.refresh_token,
-        expires_at: unix_to_instant(stored.expires_at_unix),
-        token_type: "Bearer".to_string(),
-        scopes: SCOPES.iter().map(|scope| scope.to_string()).collect(),
+    let http = build_http()?;
+    let grant = Grant::Default(&stored.profile);
+    let mut token = oauth_token(stored.access_token, stored.refresh_token, unix_to_instant(stored.expires_at_unix));
+    let Some(me) = restore_user(&http, grant, &mut token).await? else {
+        return Ok(None);
     };
+    let mut profile = restored_profile(&me).await?;
+    let web = restore_web(&http, web_client_id, &me).await?;
 
-    if token.expires_at <= Instant::now() + Duration::from_secs(60) {
-        match refresh_with_timeout(&oauth, &token.refresh_token).await {
-            Ok(fresh) => token = fresh,
-            // No answer says nothing about the token; keep it for the next start.
-            Err(RefreshError::TimedOut) => {
-                return Err("Spotify did not answer the token refresh in time".to_string());
-            }
-            Err(RefreshError::Failed(_)) => {
-                // A revoked refresh token is useless; force a fresh login.
-                let _ = blocking(clear_token).await;
+    // An older build may have saved an access token the AP won't accept.
+    let session = match open_session(device_id, &token.access_token).await {
+        Ok(session) => session,
+        Err(_) => {
+            crate::logging::warn("spotify", "AP connection failed; retrying once with a refreshed token");
+            if !grant.refresh_saved(&mut token).await? {
                 return Ok(None);
             }
+            let fresh_me = current_user(&http, &token.access_token).await.map_err(|e| e.to_string())?;
+            profile = restored_profile(&fresh_me).await?;
+            require_same_account(&me, &fresh_me)?;
+            open_session(device_id, &token.access_token).await?
         }
-    }
-
-    let web = restore_web(web_client_id).await;
-
-    // Must pass before the AP session opens (see `premium_profile`). The
-    // custom ID's token is preferred for its own quota; a 401 gets one
-    // refresh of the default token, which is then used for the check.
-    let http = build_http()?;
-    let check_token = match &web {
-        Some(web) => web.token.read().await.access_token.clone(),
-        None => token.access_token.clone(),
     };
-    let checked = match premium_profile(&http, &check_token).await {
-        Err(AccountCheckError::Unauthorized) => {
-            match refresh_with_timeout(&oauth, &token.refresh_token).await {
-                Ok(fresh) => {
-                    token = fresh;
-                    premium_profile(&http, &token.access_token).await
-                }
-                Err(RefreshError::TimedOut) => {
-                    return Err("Spotify did not answer the token refresh in time".to_string());
-                }
-                Err(RefreshError::Failed(_)) => {
-                    let _ = blocking(clear_token).await;
-                    return Ok(None);
-                }
+    Ok(Some(finish_connect(session, http, token, web, profile)))
+}
+
+async fn restored_profile(me: &serde_json::Value) -> Result<Profile, String> {
+    match profile_from_me(me) {
+        Ok(profile) => Ok(profile),
+        Err(AccountCheckError::NotPremium) => {
+            // A confirmed Free account must not be retried on every start.
+            logout().await.map_err(|e| format!("{} {}", PREMIUM_REQUIRED_MESSAGE, e))?;
+            Err(PREMIUM_REQUIRED_MESSAGE.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Refresh the grant that actually failed, once. Only a definitive rejection
+/// of the refresh grant removes a stored credential; a failed /me never does.
+async fn restore_user(
+    http: &reqwest::Client,
+    grant: Grant<'_>,
+    token: &mut OAuthToken,
+) -> Result<Option<serde_json::Value>, String> {
+    let expiring = token.expires_at <= Instant::now() + Duration::from_secs(60);
+    if expiring && !grant.refresh_saved(token).await? {
+        return Ok(None);
+    }
+    let response = match current_user(http, &token.access_token).await {
+        Err(AccountCheckError::Unauthorized) if !expiring => {
+            if !grant.refresh_saved(token).await? {
+                return Ok(None);
             }
+            current_user(http, &token.access_token).await
         }
         other => other,
     };
-    let profile = match checked {
-        Ok(profile) => profile,
-        Err(AccountCheckError::NotPremium) => {
-            // Never retry this account on the next start.
-            let _ = logout().await;
-            return Err(PREMIUM_REQUIRED_MESSAGE.to_string());
-        }
-        // Unavailable (network, 429) keeps the login for the next start.
-        Err(error) => return Err(error.to_string()),
-    };
-
-    // A stored token that the AP rejects (for example one issued to another
-    // client ID by an older build) gets one refresh with the default client
-    // before giving up, instead of failing on every start.
-    let session = match open_session(device_id, &token.access_token).await {
-        Ok(session) => session,
-        Err(first_error) => {
-            crate::logging::warn("spotify", format!(
-                "stored token rejected, trying a refresh: {}",
-                first_error
-            ));
-            match refresh_with_timeout(&oauth, &token.refresh_token).await {
-                Ok(fresh) => {
-                    token = fresh;
-                    open_session(device_id, &token.access_token).await?
-                }
-                Err(RefreshError::TimedOut) => {
-                    return Err("Spotify did not answer the token refresh in time".to_string());
-                }
-                Err(RefreshError::Failed(_)) => {
-                    // Not usable with the default client: ask for a fresh login.
-                    let _ = blocking(clear_token).await;
-                    return Ok(None);
-                }
-            }
-        }
-    };
-    finish_connect(session, http, oauth, token, web, profile).await.map(Some)
+    response.map(Some).map_err(|e| e.to_string())
 }
 
-/// Restores the Web API credential for the user's own client ID. Without one
-/// (never logged in with it, or the ID changed) the default token is used, which
-/// shares its quota with every librespot install.
-async fn restore_web(web_client_id: &str) -> Option<WebAuth> {
+/// Missing custom credentials fall back to the default Web API quota. Never
+/// attach an unverified custom credential to an existing AP session.
+async fn restore_web(
+    http: &reqwest::Client,
+    web_client_id: &str,
+    me: &serde_json::Value,
+) -> Result<Option<WebAuth>, String> {
     if web_client_id == DEFAULT_CLIENT_ID {
-        return None;
+        return Ok(None);
     }
-    let Some(stored) = blocking(load_web_token).await.ok().flatten() else {
+    let Some(stored) = blocking(load_web_token).await? else {
         crate::logging::warn("spotify", "no stored credential for the custom Client ID; reconnect to use it");
-        return None;
+        return Ok(None);
     };
     if stored.client_id != web_client_id {
         crate::logging::warn("spotify", "stored credential belongs to another Client ID; reconnect to use the new one");
-        return None;
+        return Ok(None);
     }
 
-    let oauth = build_oauth(web_client_id).ok()?;
-    let mut token = OAuthToken {
-        access_token: stored.access_token,
-        refresh_token: stored.refresh_token,
-        expires_at: unix_to_instant(stored.expires_at_unix),
-        token_type: "Bearer".to_string(),
-        scopes: SCOPES.iter().map(|scope| scope.to_string()).collect(),
+    let mut token = oauth_token(stored.access_token, stored.refresh_token, unix_to_instant(stored.expires_at_unix));
+    let Some(web_me) = restore_user(http, Grant::Web(web_client_id), &mut token).await? else {
+        return Ok(None);
     };
-    if token.expires_at <= Instant::now() + Duration::from_secs(60) {
-        token = match refresh_with_timeout(&oauth, &token.refresh_token).await {
-            Ok(fresh) => fresh,
-            Err(e) => {
-                crate::logging::warn("spotify", format!("custom Client ID token refresh failed: {}", e));
-                return None;
-            }
-        };
-    }
-
-    Some(WebAuth {
-        oauth,
-        client_id: web_client_id.to_string(),
+    require_same_account(me, &web_me)?;
+    Ok(Some(WebAuth {
+        client_id: stored.client_id,
         token: RwLock::new(token),
-    })
+    }))
 }
 
-/// Removes both stored credentials (on a blocking thread: the keyring can
-/// wait on D-Bus or an unlock prompt).
+/// Attempt both removals even if the first fails. A partial logout is an error.
 pub async fn logout() -> Result<(), String> {
-    blocking(|| {
-        let _ = clear_web_token();
-        clear_token()
-    })
-    .await
+    blocking(|| clear_results(clear_web_token(), clear_token())).await
+}
+
+fn clear_results(web: Result<(), String>, default: Result<(), String>) -> Result<(), String> {
+    match (web, default) {
+        (Err(web), Err(default)) => Err(format!("{}; {}", web, default)),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 pub fn is_default_client_id(client_id: &str) -> bool {
@@ -661,62 +660,102 @@ fn build_http() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("HTTP client error: {}", e))
 }
 
-/// `profile` comes from `premium_profile`, which must have passed before the
-/// session was opened.
-async fn finish_connect(
+fn finish_connect(
     session: Session,
     http: reqwest::Client,
-    oauth: OAuthClient,
     token: OAuthToken,
     web: Option<WebAuth>,
     profile: Profile,
-) -> Result<Arc<SpotifyClient>, String> {
-    let stored = StoredToken {
-        access_token: token.access_token.clone(),
-        refresh_token: token.refresh_token.clone(),
-        expires_at_unix: instant_to_unix(token.expires_at),
-        profile: profile.clone(),
-    };
-    // Persistence is best-effort: without a keyring the session still works
-    // for this run, and the next start asks for a browser login again.
-    if let Err(error) = blocking(move || save_token(&stored)).await {
-        crate::logging::warn("spotify", format!("Could not persist the Spotify credential: {}", error));
-    }
-
-    Ok(Arc::new(SpotifyClient {
+) -> Arc<SpotifyClient> {
+    Arc::new(SpotifyClient {
         session,
-        oauth,
         http,
         token: RwLock::new(token),
         web,
         refresh_gate: tokio::sync::Mutex::new(()),
         persist: tokio::sync::Mutex::new(true),
         profile,
-    }))
+    })
+}
+
+fn oauth_token(access_token: String, refresh_token: String, expires_at: Instant) -> OAuthToken {
+    OAuthToken {
+        access_token,
+        refresh_token,
+        expires_at,
+        token_type: "Bearer".to_string(),
+        scopes: SCOPES.iter().map(|scope| scope.to_string()).collect(),
+    }
 }
 
 #[derive(Debug)]
 enum RefreshError {
-    TimedOut,
+    InvalidGrant,
     Failed(String),
 }
 
 impl std::fmt::Display for RefreshError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RefreshError::TimedOut => f.write_str("no answer from Spotify in time"),
-            RefreshError::Failed(error) => f.write_str(error),
+            Self::InvalidGrant => f.write_str("Spotify rejected the saved login. Please reconnect."),
+            Self::Failed(error) => f.write_str(error),
         }
     }
 }
 
-/// `refresh_token_async` uses its own HTTP client without timeouts, and runs
-/// while `refresh_gate` is held, so a hung refresh must not block every caller.
-async fn refresh_with_timeout(oauth: &OAuthClient, refresh_token: &str) -> Result<OAuthToken, RefreshError> {
-    match tokio::time::timeout(REFRESH_TIMEOUT, oauth.refresh_token_async(refresh_token)).await {
-        Ok(result) => result.map_err(|e| RefreshError::Failed(e.to_string())),
-        Err(_) => Err(RefreshError::TimedOut),
+/// librespot-oauth flattens HTTP failures into strings, losing the status
+/// needed to distinguish a revoked grant from a transient server failure.
+async fn refresh_with_timeout(client_id: &str, refresh_token: &str) -> Result<OAuthToken, RefreshError> {
+    let http = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(REFRESH_TIMEOUT)
+        .build()
+        .map_err(|e| RefreshError::Failed(e.without_url().to_string()))?;
+    let response = http
+        .post("https://accounts.spotify.com/api/token")
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client_id),
+            ("refresh_token", refresh_token),
+        ])
+        .send()
+        .await
+        .map_err(|e| RefreshError::Failed(e.without_url().to_string()))?;
+    let status = response.status().as_u16();
+    let bytes = crate::audio::read_capped(response, super::MAX_RESPONSE_BYTES, "Spotify token response")
+        .await
+        .map_err(RefreshError::Failed)?;
+    parse_refresh_response(status, &bytes, refresh_token)
+}
+
+fn parse_refresh_response(status: u16, bytes: &[u8], previous: &str) -> Result<OAuthToken, RefreshError> {
+    #[derive(Deserialize)]
+    struct Failure<'a> {
+        error: &'a str,
     }
+    #[derive(Deserialize)]
+    struct Success {
+        access_token: String,
+        refresh_token: Option<String>,
+        expires_in: u64,
+    }
+
+    if status == 400 && matches!(serde_json::from_slice(bytes), Ok(Failure { error: "invalid_grant" })) {
+        return Err(RefreshError::InvalidGrant);
+    }
+    if status != 200 {
+        return Err(RefreshError::Failed(format!("Spotify authorization server returned HTTP {}", status)));
+    }
+    // Never include a token response or its fields in an error message.
+    let invalid = || RefreshError::Failed("Invalid Spotify token response".to_string());
+    let fresh: Success = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if fresh.access_token.is_empty() || fresh.expires_in == 0 {
+        return Err(invalid());
+    }
+    let refresh = fresh.refresh_token.filter(|value| !value.is_empty()).unwrap_or_else(|| previous.to_string());
+    let lifetime = Duration::from_secs(fresh.expires_in).min(MAX_TOKEN_LIFETIME);
+    Ok(oauth_token(fresh.access_token, refresh, Instant::now() + lifetime))
 }
 
 /// Runs keyring access on a blocking thread: the OS credential store can wait
@@ -867,6 +906,65 @@ mod tests {
         // Without `product` the type is unknown, which must not connect either.
         let unknown = serde_json::json!({ "id": "user1" });
         assert!(matches!(profile_from_me(&unknown), Err(AccountCheckError::Unavailable(_))));
+    }
+
+    #[test]
+    fn custom_profile_must_match_but_does_not_need_product() {
+        let ap = serde_json::json!({"id": "a", "account_id": "stable", "product": "premium"});
+        let custom = serde_json::json!({"id": "a"});
+        assert!(require_same_account(&ap, &custom).is_ok());
+        for other in [
+            serde_json::json!({"id": "b", "product": "premium"}),
+            serde_json::json!({"id": "a", "account_id": "other"}),
+            serde_json::json!({"id": ""}),
+            serde_json::json!({}),
+        ] {
+            assert!(require_same_account(&ap, &other).is_err());
+        }
+        assert!(profile_from_me(&serde_json::json!({"product": "premium"})).is_err());
+        assert!(matches!(profile_from_me(&serde_json::json!({"id": "a", "product": "unknown"})),
+            Err(AccountCheckError::Unavailable(_))));
+    }
+
+    #[test]
+    fn only_a_rejected_refresh_grant_invalidates_saved_login() {
+        let rejected = br#"{"error":"invalid_grant"}"#;
+        assert!(matches!(parse_refresh_response(400, rejected, "old"), Err(RefreshError::InvalidGrant)));
+        for (status, body) in [
+            (500, &rejected[..]),
+            (429, &rejected[..]),
+            (400, br#"{"error":"invalid_client","error_description":"invalid_grant"}"#),
+            (400, b"invalid_grant"),
+            (200, br#"{"access_token":"secret"}"#),
+        ] {
+            let error = parse_refresh_response(status, body, "old").unwrap_err();
+            assert!(matches!(error, RefreshError::Failed(_)));
+            assert!(!error.to_string().contains("secret"));
+        }
+    }
+
+    #[test]
+    fn rotation_updates_the_correct_keyring_record_and_obsolete_401s_reuse_it() {
+        let profile = Profile::default();
+        let rotated = parse_refresh_response(200,
+            br#"{"access_token":"new","refresh_token":"rotated","expires_in":3600}"#, "old").unwrap();
+        assert_eq!(usable_token(&rotated, Some("expired")).as_deref(), Some("new"));
+        assert!(usable_token(&rotated, Some("new")).is_none());
+        let PendingSave::Web(web) = Grant::Web("client").pending_save(&rotated) else { panic!() };
+        assert_eq!(web.client_id, "client");
+        assert_eq!(web.refresh_token, "rotated");
+        let PendingSave::Default(ap) = Grant::Default(&profile).pending_save(&rotated) else { panic!() };
+        assert_eq!(ap.refresh_token, "rotated");
+        let reused = parse_refresh_response(200, br#"{"access_token":"next","expires_in":3600}"#, "old").unwrap();
+        assert_eq!(reused.refresh_token, "old");
+    }
+
+    #[test]
+    fn a_partial_logout_never_reports_success() {
+        assert!(clear_results(Err("web".into()), Ok(())).is_err());
+        assert!(clear_results(Ok(()), Err("default".into())).is_err());
+        let both = clear_results(Err("web".into()), Err("default".into())).unwrap_err();
+        assert!(both.contains("web") && both.contains("default"));
     }
 
     #[test]

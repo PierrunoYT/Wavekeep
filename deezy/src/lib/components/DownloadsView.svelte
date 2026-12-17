@@ -95,6 +95,7 @@
     const spotifyLabels: Record<string, string> = {
       SPOTIFY_96: 'Spotify 96 kbps',
       SPOTIFY_160: 'Spotify 160 kbps',
+      SPOTIFY_256: 'Spotify MP3 256 kbps',
       SPOTIFY_320: 'Spotify 320 kbps',
       SPOTIFY_AAC: 'Spotify AAC'
     };

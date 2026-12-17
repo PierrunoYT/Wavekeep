@@ -52,6 +52,12 @@ fn process_error(program: &str, stderr: &[u8]) -> String {
     let detail = URL.replace_all(detail, "[url]");
     let detail = SEARCH.replace_all(&detail, "ytsearch:[hidden]");
     let detail: String = detail.chars().take(500).collect();
+    if program == "ffmpeg" {
+        // stderr often quotes both paths. Only log it here, under the privacy
+        // setting, not in the error forwarded to the queue and its logs.
+        crate::logging::debug("youtube", format!("ffmpeg failed: {}", crate::logging::detail(detail)));
+        return "ffmpeg failed to remux YouTube audio".to_string();
+    }
     format!("{} failed: {}", program, detail)
 }
 
@@ -171,6 +177,13 @@ pub async fn ytdl_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffmpeg_paths_do_not_reach_the_queue() {
+        let error = process_error("ffmpeg", br"Error opening output C:\Music\Private artist\audio.ogg");
+        assert!(error.contains("ffmpeg"));
+        assert!(!error.contains("Private artist"));
+    }
 
     #[test]
     fn process_errors_redact_urls_and_search_text() {

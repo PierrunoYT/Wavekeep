@@ -4,6 +4,25 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Download safety** — If tagging fails, Wavekeep saves the original audio instead of a partially rewritten file. Numbered filenames stay within the 180-byte limit. A download fails rather than risking an overwrite when the drive cannot safely publish a new file.
+- **Cancellation and speed limits** — Cancel interrupts stalled Deezer and YouTube requests and cover downloads. Slow or shared speed limits no longer make healthy SoundCloud and YouTube streams time out after ten minutes.
+- **Deezer** — Invalid track IDs and non-audio responses are rejected before they can count as successful downloads. Private playlists report the actual failure, and session retries stay with the original account.
+- **Spotify** — Both browser logins must use the same account. Premium is checked with the playback login, even when the custom app omits the account type. Temporary refresh failures no longer clear the saved login, and errors clearing saved credentials are reported. Search requests up to ten results, artist albums have a fallback when all lookups fail, large libraries no longer silently stop at the old limits, and 256 kbps MP3 is no longer labelled AAC.
+- **SoundCloud** — Adaptive playlists are no longer mistaken for MP3. Empty segments, missing media and unsupported byte ranges fail instead of saving broken audio. Sets retain repeated tracks, and pagination stops at the intended page.
+- **YouTube** — Interrupted transfers no longer append a full response to an incomplete file or retry disk errors. Search counts characters rather than bytes, and hiding track details also hides paths in ffmpeg errors.
+
+- **Large download histories** — Reaching the 10 MiB storage limit no longer blocks all future saves. Saved history keeps paused downloads and recent results first.
+- **Closing with a hung window** — The backend's exit fallback now arms before the close event reaches the window, so a frozen WebView can no longer keep Wavekeep from exiting. Close to tray is ignored when the tray icon could not be created, since the window could never be reopened.
+- **Tag Editor safety copy** — A failed write no longer discards a good safety copy: whether the file changed is decided by comparing its bytes, a copy that already exists is never deleted, and two edits at once are written one after the other. Saving no longer drops extra MP3 comments or additional FLAC values (such as several artists) of fields you did not change.
+- **Settings** — The size limit is checked on the pretty-printed text that is actually written. A Deezer login that could only be saved in plain text is now marked as such, so an older keyring credential cannot replace it on the next start. The log setting for track details changes only after the save succeeded.
+- **Migration** — Moving Deezy data across volumes copies to a temporary name first, so an interrupted copy is retried instead of counting as done.
+- **Links and themes** — Spotify URIs with an ID that is not 22 characters and Deezer IDs over 20 digits are refused when pasted; malformed `rgb()`/`hsl()` theme colours such as `rgb(1,,2,3)` are rejected.
+- **Download queue** — Dragging a queued track no longer brings back a download that has started or drops tracks queued since; a progress event that arrives after Pause no longer leaves the track stuck as active; Resume works while a cancellation is still finishing; history trimming keeps active, queued and paused downloads; a finished track can be downloaded again; the pause between downloads is counted from the real start; a failed history save is retried on the next change; the YouTube placeholder title no longer replaces the real one; a playlist with the same track twice no longer breaks the list.
+- **Settings screen** — Privacy and behaviour switches go back when saving fails, saving without a Deezer login no longer reports a missing ARL, changing the Spotify Client ID also ends a login still being restored, older status timers no longer clear newer messages, and the history export's "Last month"/"Last year" filters are correct at the end of a month. The app no longer stays on the splash screen if the exit listener cannot be registered.
+- **Translations** — The theme manager, keyboard shortcuts dialog, system notifications, tray tooltip and the tag warning are now translated in all six languages.
+
 ## [0.4.0] - 2026-11-23
 
 ### Added

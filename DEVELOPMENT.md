@@ -85,12 +85,12 @@ downloads setting is set, starts are spaced at least that far apart (read from
 the `downloadDelaySeconds` store); a skipped track releases its spacing.
 
 The backend resolves metadata and media, streams/decrypts audio into a unique
-`.wavekeep.part` file, and writes tags on that temporary file. Tagging failures emit
-warnings without failing the audio download. Final publication avoids overwriting
-existing files, choosing a numbered name on collision. Filesystems without hard
-link support fall back to a rename that never overwrites: atomic on Windows
-(`MoveFileExW` without replace), and an exists-check followed by a rename on
-macOS and Linux, which is not atomic.
+`.wavekeep.part` file, and writes tags on a separate copy in the same folder.
+If tagging fails, Wavekeep warns and saves the original untagged audio. Final
+publication chooses a numbered name on collision, keeping the full filename
+within 180 bytes. Filesystems without hard links must support an atomic rename
+that refuses to overwrite an existing file. Otherwise publication fails rather
+than risk replacing another file.
 
 YouTube downloads follow the same flow with an extra step: yt-dlp only resolves
 metadata and a direct HTTPS audio URL (WebM Opus, then M4A AAC, then MP3).
@@ -114,7 +114,9 @@ continuation. Completion is final once the file is published; later pause reques
 must not remove or mark that file paused.
 
 History snapshots normalize resolving, downloading, and tagging rows to paused
-for recovery, without changing the live rows. Writes are debounced and serialized
+for recovery, without changing the live rows. When a snapshot exceeds 10 MiB,
+older finished rows are omitted first, keeping resumable rows where possible.
+Writes are debounced and serialized
 in the frontend and use atomic file replacement in the backend. A normal exit
 cancels active work and flushes pending history. A forced termination can lose
 the most recent unsaved updates. Pending queue entries are not persisted.
@@ -129,13 +131,13 @@ later pages rather than returning a silently incomplete list.
 Spotify separates catalog and download responsibilities:
 
 - `api.rs` handles Web API search and user playlists. Track, album, and artist
-  searches fall back to `pathfinder.rs` only after a Web API rate-limit error
+  searches request up to ten results each and fall back to `pathfinder.rs` only after a Web API rate-limit error
   (Spotify currently answers that fallback with `403 Client/request not
   allowed`); playlist search remains on the Web API. Short 429 waits are retried at most
   twice, while `Retry-After` values over five seconds fail immediately.
 - `ap.rs` resolves track, album, artist, playlist, Loved Tracks, and download
   metadata through the librespot AP session, with a Web API fallback for artist
-  discographies when AP metadata is rejected. Track metadata uses eight concurrent
+  discographies when AP metadata is rejected or every album lookup fails. Track metadata uses eight concurrent
   requests while preserving result order. Artist discographies from the AP are capped at 120
   releases, silently; the Web API fallback pages up to 1,000. Unavailable individual tracks are skipped, but a completely failed
   track load returns an error.
@@ -157,8 +159,9 @@ restart. Because both logins reuse the callback port, the success page carries
 an empty favicon and the second login waits briefly and retries on a stray
 request.
 
-The Spotify account type (`Profile.product`, from `GET /v1/me` through
-`premium_profile`) is checked before every session opens: only `premium` passes,
+Wavekeep checks the account type with the AP login's own `GET /v1/me`
+before every session opens. A custom login must identify the same account,
+but need not report its type. For the AP login only `premium` passes,
 a Free or Open account refuses with "Spotify Premium is required", and any
 doubt (network error, rate limit, missing `product`) refuses too, keeping the
 stored login. The account type and name shown in Settings come from that

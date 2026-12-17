@@ -61,48 +61,48 @@
       'view-search': {
         key: '1',
         ctrl: true,
-        description: 'Switch to Search view',
+        description: 'shortcuts.items.viewSearch',
         category: 'navigation',
         action: () => switchView('search')
       },
       'view-downloads': {
         key: '2',
         ctrl: true,
-        description: 'Switch to Downloads view',
+        description: 'shortcuts.items.viewDownloads',
         category: 'navigation',
         action: () => switchView('downloads')
       },
       'view-settings': {
         key: '3',
         ctrl: true,
-        description: 'Switch to Settings view',
+        description: 'shortcuts.items.viewSettings',
         category: 'navigation',
         action: () => switchView('settings')
       },
       'settings-shortcut': {
         key: ',',
         ctrl: true,
-        description: 'Open Settings',
+        description: 'shortcuts.items.openSettings',
         category: 'navigation',
         action: () => switchView('settings')
       },
       'help': {
         key: '?',
         shift: true,
-        description: 'Show keyboard shortcuts',
+        description: 'shortcuts.items.help',
         category: 'general',
         action: () => showShortcutsModal = true
       },
       'play-pause': {
         key: ' ',
-        description: 'Play/Pause audio preview',
+        description: 'shortcuts.items.playPause',
         category: 'general',
         action: () => audioPlayerManager.togglePlayPause()
       },
       'minimize-to-tray': {
         key: 'h',
         ctrl: true,
-        description: 'Minimize to system tray',
+        description: 'shortcuts.items.minimizeToTray',
         category: 'general',
         action: minimizeToTray
       }

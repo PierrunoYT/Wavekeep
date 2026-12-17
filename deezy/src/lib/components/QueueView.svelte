@@ -29,12 +29,7 @@
   function handleDndFinalize(e: CustomEvent<DndEvent<QueueItemWithId>>): void {
     queueItems = e.detail.items;
 
-    const reorderedQueue = queueItems.map(item => ({
-      track: item.track,
-      priority: item.priority
-    }));
-    
-    downloadQueueManager.reorderQueue(reorderedQueue);
+    downloadQueueManager.reorderQueue(queueItems.map(item => item.id));
   }
 
   function removeFromQueue(trackId: string): void {

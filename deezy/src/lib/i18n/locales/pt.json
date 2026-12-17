@@ -245,6 +245,7 @@
             "customFolderTemplateRequired": "Modelo de pasta personalizado é obrigatório.",
             "historyCleared": "Histórico de pesquisa limpo com sucesso!",
             "clearHistoryFailed": "Falha ao limpar o histórico de pesquisa: {error}",
+            "saveFailed": "Falha ao guardar a definição: {error}",
             "saved": "Definições guardadas."
         },
         "skipExisting": {
@@ -326,7 +327,76 @@
     "time": {
         "duration": "{minutes}:{seconds}"
     },
+    "shortcuts": {
+        "title": "Atalhos de teclado",
+        "close": "Fechar diálogo",
+        "keysLabel": "Atalho de teclado: {keys}",
+        "categories": { "navigation": "Navegação", "search": "Pesquisa e ações", "general": "Geral" },
+        "items": {
+            "viewSearch": "Ir para a Pesquisa",
+            "viewDownloads": "Ir para as Transferências",
+            "viewSettings": "Ir para as Definições",
+            "openSettings": "Abrir as Definições",
+            "help": "Mostrar atalhos de teclado",
+            "playPause": "Reproduzir/Pausar a pré-visualização",
+            "minimizeToTray": "Minimizar para a área de notificação",
+            "focusSearch": "Focar o campo de pesquisa",
+            "clearSearch": "Limpar pesquisa / Voltar"
+        }
+    },
+    "warnings": {
+        "tagsNotWritten": "Aviso: as etiquetas não foram escritas - {error}"
+    },
+    "themeManager": {
+        "title": "Temas personalizados",
+        "import": "Importar tema",
+        "exportCurrent": "Exportar o atual",
+        "addExamples": "Adicionar exemplos",
+        "empty": "Ainda não há temas personalizados",
+        "emptyHint": "Importe um ficheiro de tema ou crie temas de exemplo para começar",
+        "customTheme": "Tema personalizado",
+        "by": "por {author}",
+        "palette": "Paleta de cores do tema",
+        "active": "Ativo",
+        "apply": "Aplicar",
+        "activeAria": "Tema atualmente ativo",
+        "applyAria": "Aplicar o tema {name}",
+        "deleteAria": "Eliminar o tema {name}",
+        "deleteTitle": "Eliminar tema",
+        "reset": "Repor o tema predefinido",
+        "closeExport": "Fechar o diálogo de exportação do tema",
+        "exportTitle": "Exportar o tema atual",
+        "nameLabel": "Nome do tema *",
+        "namePlaceholder": "O meu tema fantástico",
+        "author": "Autor",
+        "authorPlaceholder": "O seu nome",
+        "description": "Descrição",
+        "descriptionPlaceholder": "Uma breve descrição do seu tema",
+        "asLight": "Exportar como tema claro",
+        "asLightHint": "Marque esta opção para exportar as cores do tema claro predefinido em vez das do tema escuro.",
+        "cancel": "Cancelar",
+        "exporting": "A exportar...",
+        "export": "Exportar tema",
+        "status": {
+            "applied": "Tema \"{name}\" aplicado",
+            "applyFailed": "Falha ao aplicar o tema: {error}",
+            "resetDone": "Tema escuro predefinido reposto",
+            "resetFailed": "Falha ao repor o tema: {error}",
+            "deleteConfirm": "Tem a certeza de que quer eliminar o tema \"{name}\"?",
+            "deleted": "Tema \"{name}\" eliminado",
+            "deleteFailed": "Falha ao eliminar o tema: {error}",
+            "imported": "Tema \"{name}\" importado",
+            "importFailed": "Falha ao importar o tema: {error}",
+            "nameRequired": "Introduza um nome para o tema",
+            "exported": "Tema \"{name}\" exportado",
+            "exportFailed": "Falha ao exportar o tema: {error}",
+            "examplesAdded": "Temas de exemplo adicionados",
+            "examplesFailed": "Falha ao criar os temas de exemplo: {error}"
+        }
+    },
     "notifications": {
+        "batchComplete": "Transferências concluídas",
+        "batchCompleteBody": "{count, plural, one {# faixa terminou} other {# faixas terminaram}} a transferência",
         "downloadComplete": "Transferência Concluída",
         "downloadCompleteBody": "{title} foi transferido com sucesso.",
         "downloadFailed": "Transferência Falhou",
@@ -472,6 +542,8 @@
         }
     },
     "tray": {
+        "tooltipActive": "{count, plural, one {# transferência} other {# transferências}} em curso",
+        "tooltipPaused": "{count, plural, one {# transferência} other {# transferências}} em pausa",
         "showHide": "Mostrar/Ocultar",
         "idle": "Sem transferências ativas",
         "active": "Transferências em curso…",

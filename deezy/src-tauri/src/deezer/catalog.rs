@@ -360,6 +360,9 @@ impl DeezerClient {
         let data: Value = response_json(res)
             .await
             .map_err(|e| format!("Failed to parse playlist tracks: {}", e))?;
+        if let Some(message) = legacy_api_error(&data) {
+            return Err(format!("API error: {}", message));
+        }
 
         let cover_small = data["picture_small"].as_str().unwrap_or("").to_string();
         let cover_medium = data["picture_medium"].as_str().unwrap_or("").to_string();

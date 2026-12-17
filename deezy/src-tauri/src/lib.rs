@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
-use tauri::{AppHandle, Emitter, Listener, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Event that asks the renderer to save its state and call `exit_app`. The
 /// close button, the tray's Quit item and an OS-level quit all send it.
@@ -102,14 +102,10 @@ pub fn run() {
             migration::run(app.handle());
 
             // Create system tray
-            if let Err(e) = tray::create_tray(app.handle()) {
-                logging::error("app", format!("Failed to create system tray: {}", e));
+            match tray::create_tray(app.handle()) {
+                Ok(()) => TRAY_AVAILABLE.store(true, Ordering::SeqCst),
+                Err(e) => logging::error("app", format!("Failed to create system tray: {}", e)),
             }
-
-            // However the exit was requested, stop new downloads and make sure
-            // the app exits even if the renderer never calls `exit_app`.
-            let handle = app.handle().clone();
-            app.listen_any(EXIT_REQUESTED_EVENT, move |_| arm_exit_fallback(&handle));
 
             // Handle window close event
             if let Some(window) = app.get_webview_window("main") {
@@ -127,10 +123,11 @@ pub fn run() {
                             let app_handle = window.app_handle().clone();
                             let state = app_handle.state::<AppState>();
                             let close_to_tray = state.settings.lock().await.close_to_tray;
-                            if close_to_tray {
+                            // Without a tray icon a hidden window could never be reopened.
+                            if close_to_tray && TRAY_AVAILABLE.load(Ordering::SeqCst) {
                                 let _ = window.hide();
                             } else {
-                                let _ = app_handle.emit(EXIT_REQUESTED_EVENT, ());
+                                request_exit(&app_handle);
                             }
                         });
                     }
@@ -227,9 +224,20 @@ pub fn run() {
             // normal exit so downloads are cancelled and their files removed.
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
                 api.prevent_exit();
-                let _ = app.emit(EXIT_REQUESTED_EVENT, ());
+                request_exit(app);
             }
         });
+}
+
+/// Set once the tray icon exists; close-to-tray only hides the window then.
+static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+/// Every exit request goes through here: the backend fallback is armed
+/// first, because `emit` reaches the WebView before anything else and gives
+/// up on an error, so a hung WebView must not be able to prevent the arming.
+pub(crate) fn request_exit(app: &AppHandle) {
+    arm_exit_fallback(app);
+    let _ = app.emit(EXIT_REQUESTED_EVENT, ());
 }
 
 /// Starts the backend's exit fallback, once: new downloads are refused at

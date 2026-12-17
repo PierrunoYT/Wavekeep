@@ -101,7 +101,7 @@ fn first_text<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
 
 fn validate_query(query: &str) -> Result<&str, String> {
     let query = query.trim();
-    if query.is_empty() || query.len() > 300 {
+    if query.is_empty() || query.chars().nth(300).is_some() {
         return Err("YouTube search must contain between 1 and 300 characters".to_string());
     }
     Ok(query)
@@ -341,6 +341,14 @@ pub fn resolve(url: &str) -> Result<Resolved, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn query_limit_counts_characters_after_trimming() {
+        let query = "曲".repeat(300);
+        assert_eq!(validate_query(&format!(" {query} ")).unwrap(), query);
+        assert!(validate_query(&format!("{query}a")).is_err());
+        assert!(validate_query(" \t").is_err());
+    }
 
     #[test]
     fn maps_video_metadata_with_prefixed_ids_and_jpeg_artwork() {

@@ -245,6 +245,7 @@
       "customFolderTemplateRequired": "Le modèle de dossier personnalisé est requis.",
       "historyCleared": "Historique de recherche effacé avec succès !",
       "clearHistoryFailed": "Impossible d'effacer l'historique de recherche : {error}",
+      "saveFailed": "Impossible d'enregistrer le réglage : {error}",
       "saved": "Réglages enregistrés."
     },
     "skipExisting": {
@@ -352,7 +353,76 @@
   "time": {
     "duration": "{minutes}:{seconds}"
   },
+  "shortcuts": {
+    "title": "Raccourcis clavier",
+    "close": "Fermer la fenêtre",
+    "keysLabel": "Raccourci clavier : {keys}",
+    "categories": { "navigation": "Navigation", "search": "Recherche et actions", "general": "Général" },
+    "items": {
+      "viewSearch": "Aller à la recherche",
+      "viewDownloads": "Aller aux téléchargements",
+      "viewSettings": "Aller aux réglages",
+      "openSettings": "Ouvrir les réglages",
+      "help": "Afficher les raccourcis clavier",
+      "playPause": "Lire/mettre en pause l'aperçu audio",
+      "minimizeToTray": "Réduire dans la zone de notification",
+      "focusSearch": "Placer le curseur dans la recherche",
+      "clearSearch": "Effacer la recherche / Retour"
+    }
+  },
+  "warnings": {
+    "tagsNotWritten": "Avertissement : les tags n'ont pas été écrits - {error}"
+  },
+  "themeManager": {
+    "title": "Thèmes personnalisés",
+    "import": "Importer un thème",
+    "exportCurrent": "Exporter l'actuel",
+    "addExamples": "Ajouter des exemples",
+    "empty": "Aucun thème personnalisé pour l'instant",
+    "emptyHint": "Importez un fichier de thème ou créez des thèmes d'exemple pour commencer",
+    "customTheme": "Thème personnalisé",
+    "by": "par {author}",
+    "palette": "Palette de couleurs du thème",
+    "active": "Actif",
+    "apply": "Appliquer",
+    "activeAria": "Thème actuellement actif",
+    "applyAria": "Appliquer le thème {name}",
+    "deleteAria": "Supprimer le thème {name}",
+    "deleteTitle": "Supprimer le thème",
+    "reset": "Rétablir le thème par défaut",
+    "closeExport": "Fermer la fenêtre d'export du thème",
+    "exportTitle": "Exporter le thème actuel",
+    "nameLabel": "Nom du thème *",
+    "namePlaceholder": "Mon super thème",
+    "author": "Auteur",
+    "authorPlaceholder": "Votre nom",
+    "description": "Description",
+    "descriptionPlaceholder": "Une courte description de votre thème",
+    "asLight": "Exporter comme thème clair",
+    "asLightHint": "Cochez cette option pour exporter les couleurs du thème clair par défaut au lieu de celles du thème sombre.",
+    "cancel": "Annuler",
+    "exporting": "Export en cours...",
+    "export": "Exporter le thème",
+    "status": {
+      "applied": "Thème \"{name}\" appliqué",
+      "applyFailed": "Impossible d'appliquer le thème : {error}",
+      "resetDone": "Thème sombre par défaut rétabli",
+      "resetFailed": "Impossible de rétablir le thème : {error}",
+      "deleteConfirm": "Voulez-vous vraiment supprimer le thème \"{name}\" ?",
+      "deleted": "Thème \"{name}\" supprimé",
+      "deleteFailed": "Impossible de supprimer le thème : {error}",
+      "imported": "Thème \"{name}\" importé",
+      "importFailed": "Impossible d'importer le thème : {error}",
+      "nameRequired": "Veuillez saisir un nom de thème",
+      "exported": "Thème \"{name}\" exporté",
+      "exportFailed": "Impossible d'exporter le thème : {error}",
+      "examplesAdded": "Thèmes d'exemple ajoutés",
+      "examplesFailed": "Impossible de créer les thèmes d'exemple : {error}"
+    }
+  },
   "notifications": {
+    "batchComplete": "Téléchargements terminés",
+    "batchCompleteBody": "{count, plural, one {# titre a fini} other {# titres ont fini}} de se télécharger",
     "downloadComplete": "Téléchargement Terminé",
     "downloadCompleteBody": "{title} a été téléchargé avec succès.",
     "downloadFailed": "Échec du Téléchargement",
@@ -472,6 +542,8 @@
     }
   },
   "tray": {
+    "tooltipActive": "{count, plural, one {# téléchargement} other {# téléchargements}} en cours",
+    "tooltipPaused": "{count, plural, one {# téléchargement} other {# téléchargements}} en pause",
     "showHide": "Afficher/Masquer",
     "idle": "Aucun téléchargement en cours",
     "active": "Téléchargements en cours…",

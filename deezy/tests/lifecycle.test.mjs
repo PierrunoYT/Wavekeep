@@ -27,8 +27,12 @@ test('changing the Spotify client ID saves a trimmed value and disconnects the o
   const calls = [];
   const spotifyConnected = store(true);
   const spotifyUserName = store('Listener');
-  const { saveSpotifyClientId, setClientId } = loadModule('../src/lib/components/SettingsView.svelte', {
-    '@tauri-apps/api/core': { invoke: async (command, args) => { calls.push({ command, args }); } },
+  let failLogout = false;
+  const { saveSpotifyClientId, setClientId, status } = loadModule('../src/lib/components/SettingsView.svelte', {
+    '@tauri-apps/api/core': { invoke: async (command, args) => {
+      calls.push({ command, args });
+      if (failLogout && command === 'spotify_logout') throw new Error('Credential store unavailable');
+    } },
     svelte: { onMount() {} },
     '$lib/stores': { spotifyConnected, spotifyUserName },
     '$lib/notifications': {}, 'svelte-i18n': {}, '$lib/i18n': {}, './ThemeManager.svelte': {}
@@ -38,6 +42,7 @@ test('changing the Spotify client ID saves a trimmed value and disconnects the o
     $maxConcurrentDownloads: 3, $spotifyConnected: true, $_: key => key
   }, `
     export { saveSpotifyClientId };
+    export const status = () => statusMsg;
     export function setClientId(value, saved) {
       spotifyClientId = value;
       savedSpotifyClientId = saved;
@@ -60,6 +65,15 @@ test('changing the Spotify client ID saves a trimmed value and disconnects the o
 
   await saveSpotifyClientId();
   assert.equal(calls.length, 2);
+
+  failLogout = true;
+  spotifyConnected.set(true);
+  spotifyUserName.set('Listener');
+  setClientId('', '0123456789abcdef0123456789abcdef');
+  await saveSpotifyClientId();
+  assert.equal(status(), 'settings.spotify.disconnectFailed');
+  assert.equal(spotifyConnected.value, false);
+  assert.equal(spotifyUserName.value, null);
 });
 
 test('a rejected ARL is cleared from the field and the draft store', async () => {
@@ -104,7 +118,7 @@ function traySetup() {
       requests.push(() => { listeners++; request.resolve(() => listeners--); });
       return request.promise;
     } },
-    'svelte/store': {}, './downloadQueue': {},
+    'svelte/store': {}, 'svelte-i18n': {}, './downloadQueue': {},
     './stores': { activeDownloads: observable, downloadQueue: observable, pausedDownloads: observable }
   });
   return { trayManager, requests, inspect: () => ({ subscriptions, listeners }) };

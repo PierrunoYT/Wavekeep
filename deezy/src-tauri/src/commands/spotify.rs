@@ -149,12 +149,14 @@ pub async fn spotify_status(
     }
 }
 
+const SEARCH_LIMIT: u32 = 10;
+
 #[tauri::command]
 pub async fn search_spotify_tracks(
     query: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<SpotifyTrack>, String> {
-    spotify_client(&state).await?.search_tracks(&query, 20).await
+    spotify_client(&state).await?.search_tracks(&query, SEARCH_LIMIT).await
 }
 
 #[tauri::command]
@@ -162,7 +164,7 @@ pub async fn search_spotify_albums(
     query: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<SpotifyAlbum>, String> {
-    spotify_client(&state).await?.search_albums(&query, 20).await
+    spotify_client(&state).await?.search_albums(&query, SEARCH_LIMIT).await
 }
 
 #[tauri::command]
@@ -170,7 +172,7 @@ pub async fn search_spotify_artists(
     query: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<SpotifyArtist>, String> {
-    spotify_client(&state).await?.search_artists(&query, 20).await
+    spotify_client(&state).await?.search_artists(&query, SEARCH_LIMIT).await
 }
 
 #[tauri::command]
@@ -178,7 +180,7 @@ pub async fn search_spotify_playlists(
     query: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<SpotifyPlaylist>, String> {
-    spotify_client(&state).await?.search_playlists(&query, 20).await
+    spotify_client(&state).await?.search_playlists(&query, SEARCH_LIMIT).await
 }
 
 #[tauri::command]
