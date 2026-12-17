@@ -4,9 +4,15 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+This release adds manual update checks and fixes download reliability across all four sources, queue and history recovery, and file safety.
+
+**Upgrading from Deezy on Windows?** If you use the `.exe` installer, start Wavekeep once before uninstalling Deezy so your settings, history and logins can migrate. The `.msi` upgrades Deezy in place.
+
 ### Added
 
-- **Wavekeep updates** — Use **Settings → Check for updates** to find stable GitHub releases. Supported builds can download and verify a signed update before you choose **Install and restart**. Other builds link to GitHub Releases. No background checks.
+- **Wavekeep updates** — Use **Settings → Check for updates** to find stable releases. The standard 0.5.0 installers link to GitHub Releases for manual installation. Builds configured with an updater signing key can verify a signed update before you choose **Install and restart**. No background checks.
 
 ### Fixed
 
@@ -16,7 +22,6 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 - **Spotify** — Both browser logins must use the same account. Premium is checked with the playback login, even when the custom app omits the account type. Temporary refresh failures no longer clear the saved login, and errors clearing saved credentials are reported. Search requests up to ten results, artist albums have a fallback when all lookups fail, large libraries no longer silently stop at the old limits, and 256 kbps MP3 is no longer labelled AAC.
 - **SoundCloud** — Adaptive playlists are no longer mistaken for MP3. Empty segments, missing media and unsupported byte ranges fail instead of saving broken audio. Sets retain repeated tracks, and pagination stops at the intended page.
 - **YouTube** — Interrupted transfers no longer append a full response to an incomplete file or retry disk errors. Search counts characters rather than bytes, and hiding track details also hides paths in ffmpeg errors.
-
 - **Large download histories** — Reaching the 10 MiB storage limit no longer blocks all future saves. Saved history keeps paused downloads and recent results first.
 - **Closing with a hung window** — The backend's exit fallback now arms before the close event reaches the window, so a frozen WebView can no longer keep Wavekeep from exiting. Close to tray is ignored when the tray icon could not be created, since the window could never be reopened.
 - **Tag Editor safety copy** — A failed write no longer discards a good safety copy: whether the file changed is decided by comparing its bytes, a copy that already exists is never deleted, and two edits at once are written one after the other. Saving no longer drops extra MP3 comments or additional FLAC values (such as several artists) of fields you did not change.
