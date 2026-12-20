@@ -4,7 +4,12 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-20
+
+This release fixes downloads on macOS.
+
 ### Fixed
+
 - **YouTube on macOS:** Find `yt-dlp`, `ffmpeg` and Deno installed with Homebrew, MacPorts, pipx or the Deno installer when Wavekeep is opened from Finder or the Dock.
 - **Downloads to network shares and external drives on macOS:** Downloads no longer fail with "Operation not supported (os error 45)" and tags are written again on drives that support neither hard links, exclusive renames nor full flushes, such as SMB shares and exFAT drives ([#13](https://github.com/PierrunoYT/Wavekeep/issues/13)). Files that already exist are still never overwritten.
 
