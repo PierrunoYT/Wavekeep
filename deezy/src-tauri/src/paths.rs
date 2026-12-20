@@ -360,12 +360,24 @@ pub fn finalize_download_file(
             Err(link_error) => match rename_noclobber(temp_path, &candidate) {
                 Ok(()) => return Ok(candidate),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(rename_error) => {
+                // Some volumes (SMB shares, exFAT, FUSE on macOS) refuse
+                // exclusive renames too; other errors are real failures.
+                Err(rename_error) if !exclusive_rename_unsupported(&rename_error) => {
                     return Err(format!(
                         "Failed to finalize download file (link: {}; rename fallback: {})",
                         link_error, rename_error
                     ));
                 }
+                Err(rename_error) => match rename_into_reserved_name(temp_path, &candidate) {
+                    Ok(()) => return Ok(candidate),
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(reserve_error) => {
+                        return Err(format!(
+                            "Failed to finalize download file (link: {}; rename fallback: {}; reserved rename: {})",
+                            link_error, rename_error, reserve_error
+                        ));
+                    }
+                },
             },
         }
     }
@@ -440,6 +452,89 @@ fn rename_noclobber(_source_path: &Path, _destination_path: &Path) -> io::Result
     Err(io::Error::new(ErrorKind::Unsupported, "No exclusive rename available"))
 }
 
+/// Last resort for volumes with neither hard links nor exclusive renames:
+/// claim `destination_path` with an exclusive create (fails with
+/// `AlreadyExists` if the name is taken), then rename over that empty
+/// placeholder. The final name only ever holds an empty file or the
+/// complete audio. Unlike an exclusive rename this has a short window: a
+/// process that replaces the placeholder in between loses that file, which
+/// only matters if something else writes to the same new name at once.
+fn rename_into_reserved_name(source_path: &Path, destination_path: &Path) -> io::Result<()> {
+    let placeholder = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination_path)?;
+    std::fs::rename(source_path, destination_path).inspect_err(|_| {
+        if is_same_empty_file(&placeholder, destination_path) {
+            let _ = std::fs::remove_file(destination_path);
+        }
+    })
+}
+
+/// Whether `path` is still the empty file behind `file`, so removing it
+/// cannot delete a file someone else put there.
+fn is_same_empty_file(file: &std::fs::File, path: &Path) -> bool {
+    let (Ok(ours), Ok(current)) = (file.metadata(), std::fs::symlink_metadata(path)) else {
+        return false;
+    };
+    if current.len() != 0 || !current.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ours.dev() == current.dev() && ours.ino() == current.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        ours.len() == 0
+    }
+}
+
+/// Errors with which a volume refuses `renamex_np(RENAME_EXCL)` or
+/// `renameat2(RENAME_NOREPLACE)` as such (Linux reports EINVAL).
+fn exclusive_rename_unsupported(error: &io::Error) -> bool {
+    #[cfg(target_os = "linux")]
+    if error.raw_os_error() == Some(libc::EINVAL) {
+        return true;
+    }
+    is_unsupported(error)
+}
+
+/// `File::sync_all`, accepting volumes that cannot flush. On macOS it uses
+/// `F_FULLFSYNC`, which SMB shares, exFAT and FUSE volumes may refuse with
+/// ENOTSUP; plain `fsync` is tried then. Nothing stronger exists there.
+pub fn sync_file(file: &std::fs::File) -> io::Result<()> {
+    match file.sync_all() {
+        Err(e) if is_unsupported(&e) => {
+            #[cfg(target_vendor = "apple")]
+            {
+                use std::os::fd::AsRawFd;
+                // SAFETY: the descriptor belongs to `file`, which outlives the call.
+                if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
+                    let fsync_error = io::Error::last_os_error();
+                    if !is_unsupported(&fsync_error) {
+                        return Err(fsync_error);
+                    }
+                }
+            }
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+fn is_unsupported(error: &io::Error) -> bool {
+    if error.kind() == ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        return code == libc::ENOTSUP || code == libc::EOPNOTSUPP;
+    }
+    false
+}
+
 pub fn cleanup_temp_file(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
@@ -452,8 +547,8 @@ pub async fn cleanup_temp_file_async(path: &Path) {
 mod tests {
     use super::{
         build_download_path, create_temp_download_file, finalize_download_file,
-        find_existing_download, parse_u32_from_value, rename_noclobber, sanitize_path_component,
-        TrackPathMeta, IN_PROGRESS_SUFFIX, MAX_COMPONENT_BYTES,
+        find_existing_download, parse_u32_from_value, rename_into_reserved_name, rename_noclobber,
+        sanitize_path_component, TrackPathMeta, IN_PROGRESS_SUFFIX, MAX_COMPONENT_BYTES,
     };
     use crate::settings::FolderStructure;
     use std::io::ErrorKind;
@@ -714,6 +809,44 @@ mod tests {
         assert!(matches!(error.kind(), ErrorKind::AlreadyExists | ErrorKind::Unsupported));
         assert_eq!(std::fs::read(&destination_path).unwrap(), b"existing audio");
         assert_eq!(std::fs::read(&source_path).unwrap(), b"new audio");
+        std::fs::remove_dir_all(dir).expect("test directory should be removed");
+    }
+
+    #[test]
+    fn reserved_rename_never_overwrites_an_existing_file() {
+        let dir = test_dir("reserved-no-clobber");
+        let source_path = dir.join("source.part");
+        let destination_path = dir.join("destination.mp3");
+        std::fs::write(&source_path, b"new audio").expect("source should be written");
+        std::fs::write(&destination_path, b"existing audio")
+            .expect("destination should be written");
+
+        let error = rename_into_reserved_name(&source_path, &destination_path)
+            .expect_err("reserved rename should reject an existing destination");
+
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&destination_path).unwrap(), b"existing audio");
+        assert_eq!(std::fs::read(&source_path).unwrap(), b"new audio");
+        std::fs::remove_dir_all(dir).expect("test directory should be removed");
+    }
+
+    #[test]
+    fn reserved_rename_moves_to_a_free_name_and_cleans_up_on_failure() {
+        let dir = test_dir("reserved-free");
+        let source_path = dir.join("source.part");
+        let destination_path = dir.join("destination.mp3");
+        std::fs::write(&source_path, b"new audio").expect("source should be written");
+
+        rename_into_reserved_name(&source_path, &destination_path)
+            .expect("reserved rename should succeed");
+        assert_eq!(std::fs::read(&destination_path).unwrap(), b"new audio");
+        assert!(!source_path.exists());
+
+        let missing_source = dir.join("missing.part");
+        let other_destination = dir.join("other.mp3");
+        rename_into_reserved_name(&missing_source, &other_destination)
+            .expect_err("a missing source should fail");
+        assert!(!other_destination.exists(), "the placeholder must be removed");
         std::fs::remove_dir_all(dir).expect("test directory should be removed");
     }
 

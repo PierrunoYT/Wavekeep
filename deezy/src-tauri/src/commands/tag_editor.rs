@@ -651,7 +651,7 @@ where
     let made = (|| -> std::io::Result<()> {
         std::io::copy(&mut source, &mut copy)?;
         copy.flush()?;
-        copy.sync_all()
+        crate::paths::sync_file(&copy)
     })();
     drop(copy);
     if let Err(e) = made {
@@ -684,7 +684,7 @@ where
             .open(path)?;
         std::io::copy(&mut source, &mut target)?;
         target.flush()?;
-        target.sync_all()
+        crate::paths::sync_file(&target)
     })();
     match restored {
         Ok(()) => {

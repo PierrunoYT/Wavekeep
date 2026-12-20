@@ -38,7 +38,7 @@ pub(crate) fn tag_copy(
     std::fs::OpenOptions::new()
         .write(true)
         .open(&copy)
-        .and_then(|file| file.sync_all())
+        .and_then(|file| crate::paths::sync_file(&file))
         .map_err(|e| format!("Cannot flush tags: {e}"))?;
     copy.persist(path)
         .map_err(|e| format!("Cannot save tagged audio: {}", e.error))
