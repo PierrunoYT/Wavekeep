@@ -208,12 +208,6 @@ component script blocks, then supplies mocked stores, browser APIs, and IPC. The
 tests cover state transitions and asynchronous races, not rendered Svelte DOM
 behavior. Rust tests live beside the backend code under `#[cfg(test)]`.
 
-The [September code review](deezy/CODE_REVIEW.md) records the validation as of
-2026-09-10: 17 frontend tests, 15 Rust tests (the suites have grown since, and the
-Spotify code postdates that review), clean Svelte diagnostics, and a production
-frontend build. Live authenticated downloads, native notification prompts,
-installer generation, and macOS/Linux runtime behavior were not exercised in
-that review. Test these separately when changes affect those paths.
 ## Signed app updates
 
 A normal source build supports manual version checks and the GitHub release page. To enable in-app installation, the **installed build** must already contain the release public key. Provide the same public key to all future releases; never commit a private key or password.

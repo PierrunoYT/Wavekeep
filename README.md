@@ -236,4 +236,3 @@ MIT – see [LICENSE](LICENSE) for details.
 - [FAQ](FAQ.md) – Common questions about setup, security, and legal use
 - [Changelog](CHANGELOG.md) – Full version history
 - [Development guide](DEVELOPMENT.md) – Setup, architecture, testing, and releases
-- [Code review](deezy/CODE_REVIEW.md) – September 2026 fixes and validation limits

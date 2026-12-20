@@ -8,7 +8,7 @@ This FAQ describes Wavekeep 0.4.0. Use the headings to jump to what you need.
 
 **Wavekeep is an unofficial tool.** It is not made, approved or supported by Deezer, Spotify, SoundCloud or YouTube.
 
-- **It can get your account banned.** Downloading with software like this breaks Deezer's and Spotify's terms of service. They can warn, restrict, suspend or ban an account, and they can do it without notice. Spacing out downloads (see [Can I slow down downloads?](#can-i-slow-down-or-space-out-downloads)) makes the activity look more like normal listening, but it does not remove the risk.
+- **It can get your account banned.** Downloading with software like this breaks Deezer's and Spotify's terms of service. They can warn, restrict, suspend or ban an account, and they can do it without notice. Spacing out downloads (see [Can I slow downloads down?](#can-i-slow-downloads-down)) makes the activity look more like normal listening, but it does not remove the risk.
 - **You use it at your own risk.** Wavekeep comes with no warranty. The developer takes no responsibility for banned or restricted accounts, lost playlists, subscriptions or purchases, or anything else that happens because you used it. Do not use an account you cannot afford to lose.
 - **Copyright is your responsibility.** Only download music you have the right to copy. See [Is Wavekeep legal to use?](#is-wavekeep-legal-to-use)
 
@@ -65,61 +65,38 @@ Deezer links must be full `http(s)://` links with a numeric ID, such as `https:/
 
 ### What quality can I download in?
 
-**Deezer**
+- **Deezer**: Free MP3 128; Premium MP3 128/320 or FLAC.
+- **Spotify** (Premium only): 96, 160, 320 kbps (default) or Lossless (FLAC), OGG preferred.
+- **SoundCloud**: best stream, usually AAC 160 (AAC 256 with a Widevine device).
+- **YouTube**: best audio (Opus, AAC or MP3), not re-encoded.
 
-| Account type | Available qualities |
-|---|---|
-| Free | MP3 128 kbps |
-| Premium | MP3 128 kbps, MP3 320 kbps, FLAC |
+### Why did I get a lower quality?
 
-Free accounts are always limited to MP3 128 kbps, whatever you choose in Settings.
-
-**Spotify** (Premium only, see [Does Spotify work with a Free account?](#does-spotify-work-with-a-free-account)): Settings offers Normal (96 kbps), High (160 kbps), Very high (320 kbps, the default) and Lossless (FLAC). Each setting starts at its own bitrate and falls back to the others when Spotify does not supply it. At each bitrate OGG Vorbis is preferred over MP3. FLAC is only requested for Lossless; if a track offers none of the usual formats, Wavekeep takes whatever Spotify lists, such as AAC. Availability varies by track and region.
-
-**SoundCloud**: there is no quality setting. Wavekeep downloads the best stream SoundCloud serves, today usually AAC 160 kbps (saved as `.m4a`), sometimes MP3 128 kbps. With a Widevine device (Settings → SoundCloud DRM), the Widevine-encrypted streams that many major-label releases only offer are used as well, usually AAC 256 kbps. FairPlay streams (SoundCloud Go+ on Apple devices) and 30-second previews are never used.
-
-**YouTube**: there is no quality setting. Wavekeep takes the best audio stream, preferring Opus, then AAC, then MP3, and saves it without re-encoding (Opus as `.ogg`, AAC as `.m4a`, MP3 as `.mp3`). Downloads show what they got, such as "YouTube OPUS 130 kbps" or "YouTube AAC 129 kbps".
-
-### Why did my Deezer download fall back to a lower quality?
-
-Not every track exists in every quality. Wavekeep tries your selected Deezer quality first and then falls back: **FLAC → MP3 320 kbps → MP3 128 kbps** (MP3 320 falls back to MP3 128). Completed downloads show the requested and the actual quality when a fallback happened. Spotify picks the closest available format for its own setting; SoundCloud and YouTube always take their best stream and show what they got, such as "SoundCloud AAC 160 kbps".
+Not every track has every quality. Deezer falls back FLAC → MP3 320 → MP3 128; Spotify takes the closest format. Downloads show the actual quality.
 
 ### Where are my downloads saved?
 
-In the folder chosen in Settings (by default a `Wavekeep` folder inside your Music folder). Folder structures: Flat, Artist/Track, Artist/Album/Track, Album/Track, or a custom template.
+In the folder set in Settings (default: `Music/Wavekeep`), as Flat, Artist/Track, Artist/Album/Track, Album/Track or a [custom template](README.md#custom-folder-templates).
 
-Custom templates support `{artist}`, `{album}`, `{title}`, `{track_number}`, `{disc_number}`, `{release_date}` and `{release_year}`, plus the aliases `{track}`, `{disc}` and `{year}`. Use `/` or `\` to make folders.
+### Can I download albums, playlists or Loved Tracks?
 
-Slashes inside metadata, such as `AC/DC`, become underscores and never create folders. Invalid filename characters and Windows device names are cleaned, and file and folder names are shortened to 180 bytes (the extension is always kept). See the [template examples](README.md#custom-folder-templates).
+Yes: **Download All**, or click a title to pick tracks. Deezer and Spotify also have **Loved Tracks** and **My Playlists**; on SoundCloud and YouTube use an artist's **All tracks**. Up to 10 downloads at once (default 3).
 
-### Can I download whole albums, playlists, Loved Tracks or my own playlists?
+### Will it download a track I already have?
 
-Yes. Click **Download All** on an album or playlist, or click its title to pick individual tracks (this also works for albums in an artist's discography). In Search, the **Loved Tracks** tab lists your favourites with **Download All**, and **My Playlists** lists your profile's playlists. This works for Deezer, including private playlists, and for Spotify. Pasted links to supported private playlists work too. SoundCloud and YouTube have no login, so they have no Loved Tracks or My Playlists; open an artist (on YouTube, a channel) and choose **All tracks** to get their uploads.
+Not with **Skip Existing Files** on, as long as the folder structure is unchanged. Otherwise a numbered copy is saved.
 
-Wavekeep runs three downloads at the same time by default; change **Simultaneous Downloads** in Settings (1 to 10).
+### Can I slow downloads down?
 
-### Will Wavekeep download a track again if I already have it?
+Yes: **Pause Between Downloads** (2–60 s) and **Download Speed Limit** in Settings. This does not prevent bans.
 
-Not by default. With **Skip Existing Files** on, Wavekeep checks whether a supported audio file already exists at the path it would save to (Deezer: MP3 and FLAC; Spotify: OGG, FLAC, MP3 and M4A; SoundCloud: M4A and MP3; YouTube: OGG, M4A and MP3). A non-empty match is skipped and shown as "Already downloaded", even if you cleared the history.
+### Does Resume continue where it stopped?
 
-Only the current folder structure is checked, so files saved under an earlier structure are not found. With the setting off, a second copy is saved with a numbered name such as `Artist - Title (1).mp3`.
+No, the track starts again.
 
-### Can I slow down or space out downloads?
+### Does clearing history delete my music?
 
-Yes, in Settings:
-
-- **Pause Between Downloads** waits 2 to 60 seconds before each next download starts.
-- **Download Speed Limit** caps the total speed of all downloads. The 1411 kbit/s (FLAC) and 320 kbit/s (MP3 320) presets download each track in about the time it takes to listen to it.
-
-This is not protection against bans. See [Read this first](#read-this-first).
-
-### Does Resume continue from the same byte position?
-
-No. Pause cancels the transfer and removes its temporary file; Resume starts the track again from the beginning.
-
-### Does clearing download history delete my music?
-
-No. It removes inactive history records, not audio files. Active and queued downloads stay visible.
+No, only the history entries.
 
 ---
 
@@ -166,51 +143,35 @@ Only the audio files and cover images you pick in its own file dialogs, the Wide
 
 ### Downloads are stalling or not starting.
 
-- Check your internet connection.
-- **Deezer:** save a current ARL, and try MP3 128 kbps if higher quality is unavailable.
-- **Spotify:** disconnect and reconnect in Settings.
-- **SoundCloud:** a track that is only offered DRM-protected needs a Widevine device under **Settings → SoundCloud DRM**; 30-second previews are never downloaded.
-- **YouTube:** update yt-dlp, and check that yt-dlp, Deno and ffmpeg are on your PATH; restart Wavekeep after installing them.
-- Pause and resume the download, or retry it from the history.
-- Fully exit Wavekeep from the tray and start it again.
-- Press **Copy recent log** in Info & FAQ: it shows the exact error (see [How do I report a problem?](#how-do-i-report-a-problem)).
-
-Interrupted downloads come back paused after a restart; queued tracks that had not started are not saved. A track can also be unavailable in your region. Quitting through Wavekeep cancels downloads and cleans up (at most 30 seconds); after a crash an unfinished `.wavekeep.part` file (and, for YouTube, a hidden `.wavekeep-youtube-…` folder) may remain in the download folder, and you can delete it.
+- **Deezer:** save a current ARL; try MP3 128.
+- **Spotify:** reconnect in Settings.
+- **SoundCloud:** DRM-only tracks need a Widevine device (Settings → SoundCloud DRM).
+- **YouTube:** update yt-dlp; yt-dlp, Deno and ffmpeg must be on PATH.
+- Retry, or quit from the tray and restart. Leftover `.wavekeep.part` files after a crash can be deleted.
 
 ### My ARL expired or stopped working.
 
-Log into Deezer in your browser, copy the current `arl` cookie and save it in Settings. Wavekeep already retries once by itself when it sees an expired session.
+Copy the current `arl` cookie from deezer.com and save it in Settings.
 
 ### Spotify search is rate-limited, or my Client ID does not work.
 
-The default Client ID is shared by every librespot install, so its search quota is often used up, and Spotify currently blocks the fallback search. **Your own Client ID is the fix:**
-
-1. Create an app in the Spotify Developer Dashboard and add `http://127.0.0.1:5588/login` as a redirect URI.
-2. Paste its Client ID into **Settings → Spotify Client ID** (this disconnects you).
-3. Reconnect and approve **both** browser logins: one for downloads (always the default ID) and one for search and your playlists.
-
-Downloads do not depend on this quota. An app in Spotify's development mode can carry limits Wavekeep cannot see. `WAVEKEEP_SPOTIFY_CLIENT_ID` works as an override when the field is blank. If a login hangs, it gives up after 5 minutes and frees port 5588. From the next version, connecting, and restoring your saved login at startup, also checks your account type through this quota (with your own Client ID when you set one); if it is used up, Spotify does not connect and shows the rate-limit message until you set your own Client ID or try again later. A saved login is kept for the next start.
+The default Client ID is shared and often rate-limited. Create a Spotify developer app with redirect URI `http://127.0.0.1:5588/login`, paste its Client ID in Settings, then approve **both** browser logins.
 
 ### A link, album or playlist does not load.
 
-Use a full `https://` link from `deezer.com` (`/track/`, `/album/`, `/artist/` or `/playlist/` with a numeric ID), `open.spotify.com`, `soundcloud.com`, `youtube.com` or `youtu.be` (see [Can I paste a link to download?](#can-i-paste-a-link-to-download)); other short links (such as `on.soundcloud.com`) are not supported. A failed page while loading is reported as an error instead of a shorter list, so check your connection and retry. If it still fails, update your ARL (Deezer) or yt-dlp (YouTube) and check that the content is available in your region.
+Use a full `https://` link from deezer.com, open.spotify.com, soundcloud.com, youtube.com or youtu.be (no `on.soundcloud.com`). Check region and connection, update your ARL or yt-dlp.
 
 ### Covers, previews or a source do not load.
 
-Update to the latest release and allow HTTPS to these hosts in your firewall, DNS filter or proxy:
-
-- **Deezer:** `www.deezer.com`, `api.deezer.com`, `media.deezer.com` and `*.dzcdn.net` (covers, previews and audio).
-- **Spotify:** `api.spotify.com`, `accounts.spotify.com` (login), `*.scdn.co` and `*.spotifycdn.com` (covers), plus Spotify's own servers that librespot connects to for downloads.
-- **SoundCloud:** `soundcloud.com`, `api-v2.soundcloud.com`, `*.sndcdn.com` (covers and some streams) and `*.media-streaming.soundcloud.cloud` (streams and DRM licences).
-- **YouTube:** `www.youtube.com`, `*.googlevideo.com` (audio), `*.ytimg.com`, `*.ggpht.com` and `*.googleusercontent.com` (thumbnails).
+Update Wavekeep and make sure your firewall, DNS filter or proxy allows Deezer, Spotify, SoundCloud and YouTube (incl. `*.dzcdn.net`, `*.scdn.co`, `*.sndcdn.com`, `*.googlevideo.com`).
 
 ### The app shows a blank or black screen.
 
-Exit Wavekeep from the tray and reopen it, or reinstall the latest release. As a last resort, close it and rename its app-data folder (`%APPDATA%\com.pierr.wavekeep` on Windows, `~/Library/Application Support/com.pierr.wavekeep` on macOS, `~/.local/share/com.pierr.wavekeep` on Linux). That resets settings, history and themes (and the log on Linux); logins in the OS credential store stay.
+Quit from the tray and reopen, or reinstall. Last resort: rename the `com.pierr.wavekeep` app-data folder (resets settings, history and themes; logins stay).
 
 ### How do I report a problem?
 
-Open **Info & FAQ**, press **Copy recent log**, and paste it with a short description into a [GitHub issue](https://github.com/PierrunoYT/Wavekeep/issues) or the [Discord server](https://discord.gg/dvuWBeXSf3). **Open log folder** shows the whole file. The log never contains passwords, your ARL or login tokens, and you can read it before sharing; to leave out track names and paths, turn off **Track Details in Log**, press **Delete log**, reproduce the problem, then copy. See [Does Wavekeep keep a log?](#does-wavekeep-keep-a-log-what-is-in-it).
+Info & FAQ → **Copy recent log**, then paste it with a short description in a [GitHub issue](https://github.com/PierrunoYT/Wavekeep/issues) or on [Discord](https://discord.gg/dvuWBeXSf3). The log has no passwords or tokens; turn off **Track Details in Log** to hide track names.
 
 ---
 

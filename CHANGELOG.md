@@ -25,7 +25,11 @@ This release adds manual update checks and fixes download reliability across all
 
 ### Added
 
-- **Wavekeep updates** — Use **Settings → Check for updates** to find stable releases. The standard 0.5.0 installers link to GitHub Releases for manual installation. Builds configured with an updater signing key can verify a signed update before you choose **Install and restart**. No background checks.
+- **Manual update checks** — Choose **Settings → Check for updates** to look for a newer stable release on GitHub. The published Windows installers open GitHub Releases for manual installation. They do not install updates in the app or check in the background.
+
+### Dependency updates
+
+- Updated SvelteKit, its static adapter, Vite and Rust dependencies before packaging. The release audits went from 25 findings to 7: four in SvelteKit and three in dependencies of `librespot-core`.
 
 ### Fixed
 
