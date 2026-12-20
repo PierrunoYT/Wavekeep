@@ -20,10 +20,10 @@ Run the remaining application commands from `deezy/`. The YouTube source runs
 `yt-dlp` (which needs Deno for YouTube) and `ffmpeg` from the PATH; install them
 to test it. Nothing else needs them.
 
-In Amp orbs, `.agents/setup` installs the Linux packages and toolchains, the
-locked frontend dependencies, and pre-builds the Rust dependencies and test
-target (`cargo test --no-run`); `.agents/resume` only checks that `bun`, `cargo`
-and `deezy/node_modules` are present.
+In Amp orbs, `.agents/setup` installs the Linux packages, toolchains and locked
+frontend dependencies, then fetches the locked Rust crates for the host.
+The first Rust build or test run compiles them. `.agents/resume` only checks
+that `bun`, `cargo` and `deezy/node_modules` are present.
 
 The committed `bun.lock` defines frontend dependencies. Reinstall with
 `--frozen-lockfile` after pulling dependency updates; stale `node_modules` can

@@ -47,7 +47,7 @@ install_bun() {
     return
   fi
 
-  curl -fsSL https://bun.sh/install | bash
+  curl --compressed -fsSL https://bun.sh/install | bash
   export BUN_INSTALL="$HOME/.bun"
   export PATH="$BUN_INSTALL/bin:$PATH"
   bun --version
@@ -64,7 +64,7 @@ install_node() {
     return
   fi
 
-  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+  curl --compressed -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs
   node --version
   npm --version
@@ -84,7 +84,7 @@ install_rust() {
     "$HOME/.cargo/bin/rustup" toolchain install stable --profile minimal
     "$HOME/.cargo/bin/rustup" default stable
   else
-    curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs |
+    curl --compressed --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs |
       sh -s -- -y --profile minimal --default-toolchain stable
   fi
 
@@ -118,8 +118,8 @@ install_frontend_dependencies() {
   bun install --frozen-lockfile
 }
 
-prebuild_backend() {
-  cargo test --no-run --manifest-path "$repo_root/deezy/src-tauri/Cargo.toml"
+fetch_backend_dependencies() {
+  cargo fetch --locked --target host-tuple --manifest-path "$repo_root/deezy/src-tauri/Cargo.toml"
 }
 
 run_step "Installing system dependencies" install_system_dependencies
@@ -128,7 +128,7 @@ run_step "Ensuring Node.js and npm are available" install_node
 run_step "Ensuring Rust is available" install_rust
 run_step "Persisting toolchain paths" persist_toolchain_paths
 run_step "Installing frontend dependencies" install_frontend_dependencies
-run_step "Pre-building backend dependencies and test target" prebuild_backend
+run_step "Fetching locked Rust dependencies for this orb" fetch_backend_dependencies
 
 echo
 echo "Orb setup complete."

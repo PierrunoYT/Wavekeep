@@ -114,7 +114,7 @@ Install the output from `src-tauri/target/release/bundle/` (`.dmg` on macOS, `.d
 
 ### Amp development orbs
 
-Amp automatically runs the executable `.agents/setup` script when creating a fresh orb. It installs the Linux packages and toolchains required by Tauri (including Node.js 22 with npm when no Node 20+ is present, since Tauri runs `npm run dev`/`npm run build`), installs the locked frontend dependencies, and pre-builds the Rust dependencies and test target. On resume, `.agents/resume` verifies that the toolchains and frontend dependencies are ready; Wavekeep has no background services to restart.
+When Amp prepares a fresh orb without an exact snapshot, `.agents/setup` installs Tauri's Linux packages and toolchains (including Node.js 22 with npm if Node 20+ is missing), installs the locked frontend dependencies, and downloads the locked Rust crates for the host. The first Rust build or test run compiles them. On resume, `.agents/resume` checks for Bun, Cargo and the frontend dependencies. Wavekeep has no background services to restart.
 
 ---
 

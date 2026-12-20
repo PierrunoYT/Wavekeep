@@ -4,6 +4,10 @@ All notable changes to Wavekeep (formerly Deezy) are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Amp orbs now download Rust dependencies during setup and compile them on the first Rust build or test run.
+
 ## [0.5.1] - 2026-12-20
 
 This release fixes downloads on macOS.
