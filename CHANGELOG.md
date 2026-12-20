@@ -27,7 +27,7 @@ This release adds manual update checks and fixes download reliability across all
 
 - **Manual update checks** — Choose **Settings → Check for updates** to look for a newer stable release on GitHub. The published Windows installers open GitHub Releases for manual installation. They do not install updates in the app or check in the background.
 
-### Dependency updates
+### Changed
 
 - Updated SvelteKit, its static adapter, Vite and Rust dependencies before packaging. The release audits went from 25 findings to 7: four in SvelteKit and three in dependencies of `librespot-core`.
 
